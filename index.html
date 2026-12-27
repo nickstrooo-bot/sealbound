@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
+       lives outside the artifact's routes and 404s. -->
+  <link rel="icon" href="data:,">
+  <title>SEALBOUND — Voice-First Monster-Tamer RPG</title>
+  <link rel="stylesheet" href="assets/ui/styles.css">
+  <style>
+    /* Host-only additions: phone tap targets and clearance for the phone
+       host's bottom bar. The game's own styles live in assets/ui/styles.css,
+       carried over unchanged. */
+    button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+    body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+  </style>
+</head>
+<body>
+  <nav class="skip-links" aria-label="Skip links">
+    <a href="#controls-region" class="skip-link">Skip to Actions</a>
+    <a href="#party-panel" class="skip-link">Skip to Party</a>
+    <a href="#player-meta" class="skip-link">Skip to Profile</a>
+  </nav>
+
+  <!-- Title Screen -->
+  <section id="title-screen" class="title-screen" aria-labelledby="title-heading">
+    <div class="title-card">
+      <p class="title-eyebrow">A Medieval Monster-Tamer Chronicle</p>
+      <h1 id="title-heading" class="title-logo">SEALBOUND</h1>
+      <p class="title-tagline">
+        The Bound One stirs beneath the hills near Hollowbrook. Claim your first Seal at the Royal Bestiarist's Lodge, walk The Miller's Road to Stonebridge, and win Warden Ossian Grey's crest and binding page.
+      </p>
+
+      <div class="title-form">
+        <label for="player-name-input" class="field-label">Tamer Name</label>
+        <input
+          id="player-name-input"
+          class="text-input"
+          type="text"
+          maxlength="24"
+          value="Alden"
+          autocomplete="off"
+        >
+      </div>
+
+      <div class="title-actions" role="group" aria-label="Title choices">
+        <button id="btn-new-game" type="button" class="action-btn action-btn-primary">
+          <span class="key-badge" aria-hidden="true">1</span>
+          <span class="btn-body">
+            <span class="btn-label">Begin New Game</span>
+            <span class="btn-desc">Start a fresh journey in Hollowbrook.</span>
+          </span>
+        </button>
+        <button id="btn-continue-game" type="button" class="action-btn">
+          <span class="key-badge" aria-hidden="true">2</span>
+          <span class="btn-body">
+            <span class="btn-label">Continue Saved Journey</span>
+            <span id="btn-continue-desc" class="btn-desc">Resume your chronicle from browser storage.</span>
+          </span>
+        </button>
+      </div>
+
+      <p id="title-status" class="title-status" role="status" aria-live="polite"></p>
+
+      <p id="title-storage-warning" class="storage-warning" role="note" hidden>
+        Warning: this browser view cannot keep its storage when the page closes, so your chronicle here is session-only and will be gone when you leave. Before exiting, use Copy Save Text or Download Save File below and keep that copy somewhere safe — you can paste or import it back next time.
+      </p>
+
+      <div class="title-save-tools" role="group" aria-label="Save file tools">
+        <button id="btn-export-save" type="button" class="util-btn">Download Save File</button>
+        <button id="btn-import-save" type="button" class="util-btn">Import Save File</button>
+        <button id="btn-copy-save" type="button" class="util-btn">Copy Save Text</button>
+        <button id="btn-paste-save" type="button" class="util-btn">Paste Save Text</button>
+        <input id="import-save-file" type="file" accept="application/json,.json" hidden>
+      </div>
+
+      <div id="title-save-text-panel" class="save-text-panel" hidden>
+        <label for="title-save-text-area" class="field-label" id="title-save-text-label">Save text</label>
+        <textarea id="title-save-text-area" class="save-text-area" rows="6" spellcheck="false"></textarea>
+        <div class="save-text-actions">
+          <button id="btn-title-paste-confirm" type="button" class="util-btn" hidden>Import Pasted Save</button>
+          <button id="btn-title-continue-after-import" type="button" class="util-btn" hidden>Continue Now</button>
+          <button id="btn-title-save-text-close" type="button" class="util-btn">Close</button>
+        </div>
+        <p class="save-text-hint">For Copy: select all of the text above and copy it into a note you keep. For Paste: paste your saved text above, then choose Import Pasted Save.</p>
+      </div>
+
+      <div class="title-footer">
+        <button id="btn-title-mute" type="button" class="util-btn" aria-pressed="false">Sound: On (M)</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Playable Shell — Nick's screen law (Dec 26, 2026): the town
+       screen carries ONLY the place's options, the monster interface
+       along the bottom, and the profile at the bottom right. Everything
+       a player digs into — the Chronicle, the Purse & Seals, the
+       Bestiary, the Controls — lives inside the profile (the Tamer
+       Menu). In battle the screen carries only the two sprites, their
+       hit points, the last two things that happened, and four command
+       squares along the bottom. Live narration is spoken through the
+       visually-hidden live region below; no spoken word was removed. -->
+  <div id="game-screen" class="game-shell" hidden>
+    <main class="stage-column">
+      <!-- Visual scene stage: a sighted-player backdrop of the current
+           place (ui/scenes.js). Decorative for assistive tech
+           (aria-hidden) — it carries no text and no facts; everything
+           about the place is spoken. Hidden during battle, when the
+           battle stage below governs the screen. -->
+      <div id="scene-stage" class="scene-stage" aria-hidden="true" hidden></div>
+
+      <!-- Battle HUD (visible only in battle): the two sprites on their
+           plates (name, level, hit points) and the rolling two-line
+           ticker of the last things that happened. Nothing else. -->
+      <section id="battle-status" class="panel battle-status" aria-label="Current battle status" hidden>
+        <!-- Visual battle stage: a sighted-player mirror of the fight.
+             Decorative for assistive tech (aria-hidden) — every fact on
+             it is spoken on the narration bus as it happens. -->
+        <div id="battle-stage" class="battle-stage" aria-hidden="true">
+          <div class="stage-enemy">
+            <div class="stage-plate">
+              <span id="enemy-plate-text" class="plate-text"></span>
+              <div class="hpbar"><div id="enemy-hp-fill" class="hp-fill"></div></div>
+            </div>
+            <div id="enemy-sprite" class="sprite sprite-enemy"></div>
+          </div>
+          <div class="stage-player">
+            <div id="player-sprite" class="sprite sprite-player"></div>
+            <div class="stage-plate">
+              <span id="player-plate-text" class="plate-text"></span>
+              <div class="hpbar"><div id="player-hp-fill" class="hp-fill"></div></div>
+            </div>
+          </div>
+        </div>
+        <!-- The battle ticker: only the two most recent battle events
+             ever show here; older lines leave the screen. The full
+             history lives in the Chronicle inside the profile. -->
+        <div id="battle-ticker" class="battle-ticker"></div>
+      </section>
+
+      <!-- Demo Ending: shown exactly once, right after the first victory
+           over Warden Ossian Grey. The same lines are delivered on the
+           narration bus, so a screen-reader player gets the whole ending
+           by ear; this panel is its visible, focusable home. -->
+      <section id="demo-ending" class="panel demo-ending" aria-labelledby="demo-ending-heading" hidden>
+        <div class="panel-header">
+          <h2 id="demo-ending-heading" tabindex="-1">The First Crest</h2>
+        </div>
+        <div id="demo-ending-body" class="demo-ending-body"></div>
+        <p id="demo-ending-stats" class="demo-ending-stats"></p>
+        <div class="menu-list">
+          <button type="button" id="btn-ending-explore">Keep Exploring</button>
+          <button type="button" id="btn-ending-title">Return to Title</button>
+        </div>
+      </section>
+
+      <!-- Context Action Controls: the place's options in town; in
+           battle, the four command squares (and their sub-choices). -->
+      <section id="controls-region" class="panel controls-panel" aria-labelledby="controls-heading">
+        <div class="panel-header">
+          <h2 id="controls-heading">Choose an Action</h2>
+        </div>
+        <div id="controls-list" class="controls-list" role="group" aria-labelledby="controls-heading"></div>
+      </section>
+    </main>
+
+    <!-- Monster status popup: summoned by choosing a monster in the
+         Party strip; it is not a standing panel and exists only while
+         open. Functional UI (not decoration): every fact here is also
+         spoken once on the narration bus when it opens, and the naming
+         form below is a real labelled input a screen-reader or
+         voice-dictation player can use. Closing it (Escape, Close, or
+         Back to Party) returns focus to the strip entry that opened it. -->
+    <section id="party-status" class="panel party-status party-popup" role="dialog" aria-modal="true" aria-labelledby="party-status-heading" hidden>
+      <div class="panel-header">
+        <h2 id="party-status-heading" tabindex="-1">Monster Status</h2>
+        <button type="button" id="btn-status-close" class="util-btn" aria-label="Close monster status">Close</button>
+      </div>
+      <dl id="party-status-body" class="purse-grid"></dl>
+      <div class="menu-list">
+        <button type="button" id="btn-status-name">Name this Monster</button>
+        <button type="button" id="btn-status-clear" hidden>Clear Name</button>
+        <button type="button" id="btn-status-repeat">Hear Standing Again</button>
+        <button type="button" id="btn-status-back">Back to Party</button>
+      </div>
+      <div id="naming-form" class="naming-form" hidden>
+        <label for="nickname-input" id="nickname-label" class="field-label">Name this monster</label>
+        <input
+          id="nickname-input"
+          class="text-input"
+          type="text"
+          maxlength="16"
+          autocomplete="off"
+          aria-describedby="nickname-hint"
+        >
+        <p id="nickname-hint" class="panel-meta">Up to sixteen characters. The name travels with this monster everywhere.</p>
+        <div class="menu-list">
+          <button type="button" id="btn-name-confirm">Set Name</button>
+          <button type="button" id="btn-name-cancel">Cancel</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- The bottom bar: the monster interface (the party strip of six
+         seal slots) and, at the bottom right, the profile — the Tamer
+         button that opens the Tamer Menu. In battle the whole bar steps
+         aside; the fight owns the screen. -->
+    <div id="bottom-bar" class="bottom-bar">
+      <section id="party-panel" class="panel" aria-labelledby="party-heading">
+        <div class="panel-header">
+          <h2 id="party-heading">Party — Six Seals</h2>
+          <span id="storage-meta" class="panel-meta">Vault: 0</span>
+        </div>
+        <ol id="party-list" class="party-list"></ol>
+      </section>
+
+      <div class="profile-block">
+        <button type="button" id="player-meta" class="panel-meta panel-meta-button profile-btn" aria-expanded="false" aria-controls="tamer-menu">Tamer</button>
+
+        <!-- The Tamer Menu (the profile): everything a player digs into
+             lives behind this one door — saving, the save-text bridge,
+             the Controls reference, the Chronicle, the Purse & Seals,
+             and the Bestiary. -->
+        <section id="tamer-menu" class="panel" aria-labelledby="tamer-menu-heading" hidden>
+          <div class="panel-header">
+            <h2 id="tamer-menu-heading">Tamer Menu</h2>
+          </div>
+          <div id="tamer-menu-main" class="menu-list">
+            <button type="button" id="btn-menu-save">Save Game</button>
+            <button type="button" id="btn-menu-controls">Controls</button>
+            <button type="button" id="btn-menu-chronicle">Chronicle</button>
+            <button type="button" id="btn-menu-purse">Purse &amp; Seals</button>
+            <button type="button" id="btn-menu-bestiary">Bestiary</button>
+            <button type="button" id="btn-menu-download">Download Save File</button>
+            <button type="button" id="btn-menu-copy">Copy Save Text</button>
+            <button type="button" id="btn-menu-paste">Paste Save Text</button>
+            <button type="button" id="btn-menu-title">Return to Title</button>
+            <button type="button" id="btn-menu-delete">Delete Saved Game</button>
+            <button type="button" id="btn-menu-close">Close Menu</button>
+          </div>
+          <div id="tamer-save-text-panel" class="save-text-panel" hidden>
+            <label for="tamer-save-text-area" class="field-label" id="tamer-save-text-label">Save text</label>
+            <textarea id="tamer-save-text-area" class="save-text-area" rows="6" spellcheck="false"></textarea>
+            <div class="save-text-actions">
+              <button type="button" id="btn-menu-paste-confirm" hidden>Import Pasted Save</button>
+              <button type="button" id="btn-menu-save-text-close">Close</button>
+            </div>
+            <p class="save-text-hint">For Copy: select all of the text above and copy it into a note you keep. For Paste: paste your saved text above, then choose Import Pasted Save.</p>
+          </div>
+          <div id="tamer-menu-confirm" hidden>
+            <p id="tamer-menu-confirm-text"></p>
+            <div class="menu-list">
+              <button type="button" id="btn-menu-delete-confirm">Delete my game</button>
+              <button type="button" id="btn-menu-delete-cancel">Keep my game</button>
+            </div>
+          </div>
+          <!-- Controls reference: the keyboard help lives here, inside
+               the Tamer Menu, instead of standing on the main screen.
+               Opening it also speaks these lines on the narration bus. -->
+          <div id="tamer-menu-controls" hidden>
+            <h3 id="tamer-controls-heading" tabindex="-1">Controls</h3>
+            <ul class="controls-reference">
+              <li>Number keys 1 to 9 choose the action carrying that number.</li>
+              <li>Arrow keys move between the actions; Enter chooses the one you are standing on.</li>
+              <li>Escape steps back, or closes a panel you have opened.</li>
+              <li>R repeats the last spoken line.</li>
+              <li>S saves your chronicle.</li>
+              <li>M turns the sound on or off.</li>
+            </ul>
+            <div class="menu-list">
+              <button type="button" id="btn-menu-controls-back">Back to Tamer Menu</button>
+            </div>
+          </div>
+          <!-- The Chronicle: the full narration history, readable inside
+               the profile. It stood on the town screen until Nick's
+               screen law moved it behind this door; the entries, their
+               order, and their words are exactly as they were. Live
+               speech never passes through here — new lines are spoken
+               by the live region as they happen, wherever the player
+               is standing. -->
+          <div id="tamer-menu-chronicle" hidden>
+            <h3 id="tamer-chronicle-heading" tabindex="-1">Chronicle</h3>
+            <p class="panel-meta"><span id="narration-count">0 lines</span></p>
+            <div
+              id="narration-log"
+              class="narration-log"
+              role="log"
+              aria-relevant="additions text"
+              aria-atomic="false"
+              tabindex="0"
+            ></div>
+            <div class="menu-list">
+              <button type="button" id="btn-menu-chronicle-back">Back to Tamer Menu</button>
+            </div>
+          </div>
+          <!-- Purse & Seals: coin, draughts, seals, crests, and pages —
+               reference figures a player checks, now inside the
+               profile instead of standing on the screen. -->
+          <div id="tamer-menu-purse" hidden>
+            <h3 id="tamer-purse-heading" tabindex="-1">Purse &amp; Seals</h3>
+            <dl id="purse-list" class="purse-grid"></dl>
+            <div class="menu-list">
+              <button type="button" id="btn-menu-purse-back">Back to Tamer Menu</button>
+            </div>
+          </div>
+          <!-- The Bestiary: seen and sealed pages, inside the profile. -->
+          <div id="tamer-menu-bestiary" hidden>
+            <h3 id="tamer-bestiary-heading" tabindex="-1">The Bestiary</h3>
+            <p class="panel-meta"><span id="bestiary-counts">Seen 0 · Sealed 0</span></p>
+            <div id="bestiary-page" class="bestiary-page" aria-live="off"></div>
+            <ul id="bestiary-list" class="bestiary-list"></ul>
+            <div class="menu-list">
+              <button type="button" id="btn-menu-bestiary-back">Back to Tamer Menu</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Live narration region: visually hidden, always present. Every
+         line the game speaks is added here as it happens, so a screen
+         reader voices the game in town, in battle, and inside the
+         profile alike — the spoken game lost nothing when the standing
+         log panel moved into the Tamer Menu. -->
+    <div
+      id="narration-live"
+      class="visually-hidden"
+      role="log"
+      aria-live="polite"
+      aria-relevant="additions text"
+      aria-atomic="false"
+    ></div>
+  </div>
+
+  <!-- The game code is the original engine/world/battle/ui code, bundled
+       into one classic script (assets/game.js) so this hosted shell can run
+       it; the original ES-module sources are kept verbatim alongside it
+       under assets/engine/, assets/world/, assets/battle/ and assets/ui/. -->
+  <script src="assets/game.js"></script>
+</body>
+</html>

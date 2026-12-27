@@ -1,0 +1,1025 @@
+/* SEALBOUND — Voice-First Medieval Manuscript UI Styles (Chunk 4)
+   High contrast, zero external assets, clear keyboard focus indicators. */
+
+:root {
+  --bg: #13110f;
+  --surface: #1d1915;
+  --surface-alt: #26201a;
+  --border: #4a3d2d;
+  --border-bright: #8a6d3b;
+  --text: #f4ecdc;
+  --text-muted: #c7bba4;
+  --accent: #e0b153;
+  --accent-strong: #f6ce78;
+  --focus: #ffd87a;
+  --safe: #88c28c;
+  --danger: #e07b67;
+  --reward: #f2c86b;
+  --heal: #7bc7a3;
+  --font-serif: Georgia, "Palatino Linotype", "Book Antiqua", serif;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Skip links: a compact, always-visible row at the very top of the page.
+   They stay first in the tab order for keyboard and screen-reader players,
+   and sighted players can see and tap them at any width. */
+.skip-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  padding: 0.4rem 0.75rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.skip-link {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.35rem 0.25rem;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.skip-link:hover,
+.skip-link:focus {
+  color: var(--accent-strong);
+}
+
+/* Focus visibility */
+button:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Title Screen */
+.title-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: radial-gradient(circle at top, #282017 0%, var(--bg) 68%);
+}
+
+.title-card {
+  width: 100%;
+  max-width: 36rem;
+  background: var(--surface);
+  border: 2px solid var(--border-bright);
+  border-radius: 8px;
+  padding: 2rem;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+}
+
+.title-eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--accent);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.title-logo {
+  margin: 0 0 0.75rem;
+  font-family: var(--font-serif);
+  font-size: clamp(1.6rem, 9vw, 2.7rem);
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  color: var(--accent-strong);
+  line-height: 1.1;
+}
+
+.title-tagline {
+  margin: 0 0 1.4rem;
+  color: var(--text-muted);
+  font-size: 1rem;
+}
+
+.title-form {
+  margin-bottom: 1.25rem;
+}
+
+/* Monster naming form inside the party status panel. */
+.naming-form {
+  margin-top: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.naming-form[hidden] {
+  display: none;
+}
+
+.naming-form .menu-list {
+  margin-top: 0.25rem;
+}
+
+.field-label {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 0.35rem;
+}
+
+.text-input {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border-bright);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.title-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-bottom: 1.25rem;
+}
+
+.title-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.title-status {
+  margin: 0 0 1rem;
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.title-status:empty {
+  display: none;
+}
+
+.title-save-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+/* Main Game Shell — Nick's screen law (Dec 26, 2026): the stage column
+   (scene or battle), the place's options, and along the bottom the
+   monster interface with the profile at the bottom right. Nothing else
+   stands on this screen; everything else lives inside the profile. */
+.game-shell {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0.85rem 1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  min-height: 100vh;
+}
+
+.stage-column {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  flex: 1;
+}
+
+/* Secondary utilities sit quietly in the top bar (declutter pass,
+   Dec 26, 2026): smaller, muted, and only warming up on hover, so the
+   eye lands on the place, the story, and the actions — not the chrome. */
+.util-btn {
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.34rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.util-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: #2f271f;
+  color: var(--text);
+}
+
+.util-btn[aria-pressed="true"] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* The bottom bar: the monster interface (party strip) with the
+   profile — the Tamer button — at the bottom right. */
+.bottom-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.1rem;
+}
+
+.bottom-bar #party-panel {
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-block {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+}
+
+.profile-btn {
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 0.6rem 1rem;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.85rem 1rem;
+}
+
+.panel-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-header h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.05rem;
+  color: var(--accent-strong);
+  letter-spacing: 0.03em;
+}
+
+.panel-meta {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+/* Demo Ending — "The First Crest": a milestone panel, set apart from the
+   everyday panels with a stronger accent border. */
+.demo-ending {
+  border: 2px solid var(--accent-strong);
+}
+
+.demo-ending-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 0.65rem;
+}
+
+.demo-ending-line {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.demo-ending-stats {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+/* Narration Log — the Chronicle, now inside the Tamer Menu (Nick's
+   screen law, Dec 26, 2026). It no longer stands on the town screen;
+   opened from the profile it gets a tall reading window. Every entry
+   also speaks through the hidden live region as it happens. */
+.narration-log {
+  height: 18.5rem;
+  overflow-y: auto;
+  padding: 0.5rem 0.65rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.log-entry {
+  margin: 0;
+  padding: 0.32rem 0.5rem;
+  border-left: 3px solid var(--border);
+  font-size: 0.98rem;
+  color: var(--text);
+}
+
+.log-entry.type-encounter,
+.log-entry.type-battle_start {
+  border-left-color: var(--danger);
+  background: rgba(224, 123, 103, 0.09);
+}
+
+.log-entry.type-seal_set,
+.log-entry.type-level_up,
+.log-entry.type-evolution,
+.log-entry.type-warden_win,
+.log-entry.type-warden_defeat,
+.log-entry.type-warden_reward,
+.log-entry.type-reward,
+.log-entry.type-starter {
+  border-left-color: var(--reward);
+  background: rgba(242, 200, 107, 0.09);
+}
+
+.log-entry.type-heal,
+.log-entry.type-item_use {
+  border-left-color: var(--heal);
+}
+
+.log-entry.type-error,
+.log-entry.type-warning,
+.log-entry.type-loss,
+.log-entry.type-battle_loss,
+.log-entry.type-whiteout {
+  border-left-color: var(--danger);
+  color: #f7c2b7;
+}
+
+.log-entry.type-system {
+  border-left-color: var(--text-muted);
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* Battle Status — Nick's screen law: the stage (two sprites on their
+   plates) and the ticker. Nothing else. */
+.battle-status {
+  border-color: var(--danger);
+  background: #231916;
+}
+
+/* The battle ticker: only the two most recent battle events ever show;
+   older lines leave the screen. Fixed height so the stage never jumps
+   as lines come and go. */
+.battle-ticker {
+  margin-top: 0.65rem;
+  min-height: 3.1rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+
+.ticker-line {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.ticker-line:last-child {
+  font-weight: 700;
+  color: var(--accent-strong);
+}
+
+/* Context Controls — the centre of the screen and the visual focus of
+   the play column: a brighter frame than the everyday panels and a
+   little more air between the choices. */
+.controls-panel {
+  border-color: var(--border-bright);
+  padding: 1rem 1.1rem 1.1rem;
+}
+
+.controls-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+/* Battle commands (Nick's screen law): at the battle root the four
+   commands are four large squares in a row along the bottom. A
+   sub-choice (moves, seals, party) replaces them in the same area as
+   its own set of large buttons. */
+.controls-list.battle-squares {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.7rem;
+}
+
+.battle-square {
+  aspect-ratio: 1 / 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.5rem;
+  padding: 0.7rem 0.4rem;
+}
+
+.battle-square .btn-body {
+  align-items: center;
+}
+
+.battle-square .btn-label {
+  font-size: 1.1rem;
+}
+
+.controls-list.battle-subchoices .action-btn {
+  padding: 0.85rem 0.9rem;
+}
+
+.controls-list.battle-subchoices .btn-label {
+  font-size: 1.05rem;
+}
+
+.action-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  width: 100%;
+  text-align: left;
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border-bright);
+  border-radius: 6px;
+  padding: 0.62rem 0.8rem;
+  cursor: pointer;
+  font-family: inherit;
+  transition: opacity 200ms ease, filter 200ms ease;
+}
+
+.action-btn-primary {
+  background: #332717;
+  border-color: var(--accent);
+}
+
+.action-btn:hover:not(:disabled) {
+  background: #352b20;
+  border-color: var(--accent-strong);
+}
+
+.action-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  border-color: var(--border);
+}
+
+.key-badge {
+  flex: 0 0 auto;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border-bright);
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.btn-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.btn-label {
+  font-weight: 700;
+  font-size: 0.98rem;
+}
+
+.btn-desc {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+/* Party strip — the monster interface along the bottom of the town
+   screen (Nick's screen law): the six seal slots in a row. */
+.party-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0.5rem;
+}
+
+.party-slot {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.9rem;
+}
+
+.party-slot-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  border-style: dashed;
+}
+
+.party-slot-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 700;
+}
+
+.party-slot-sub {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+/* A carried monster's slot is a real button that summons its status
+   popup. It inherits the slot's quiet look — same words, same layout —
+   and only answers hover and keyboard focus like a control should. */
+.party-slot-btn {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.party-slot-btn:hover .party-slot-top,
+.party-slot-btn:focus-visible .party-slot-top {
+  color: var(--accent-strong);
+}
+
+.party-slot-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Monster status popup: a summoned dialog floating over the screen,
+   centered, with the page dimmed behind a full-viewport shadow. It is
+   in the DOM only while open (hidden otherwise) and is never a
+   standing panel. */
+.party-popup {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 60;
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
+  box-shadow: 0 0 0 100vmax rgba(6, 4, 2, 0.62), 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+.party-popup .menu-list {
+  margin-top: 0.9rem;
+}
+
+/* The Tamer Menu's controls reference: a plain readable list. */
+.controls-reference {
+  margin: 0 0 0.9rem;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+}
+
+/* Purse & Seals */
+.purse-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem 0.75rem;
+}
+
+.purse-item {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.35rem 0.55rem;
+}
+
+.purse-item dt {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.purse-item dd {
+  margin: 0;
+  font-weight: 700;
+  color: var(--text);
+  font-size: 0.96rem;
+}
+
+/* Bestiary */
+.bestiary-page {
+  background: var(--bg);
+  border: 1px solid var(--border-bright);
+  border-radius: 5px;
+  padding: 0.6rem 0.7rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.9rem;
+}
+
+.bestiary-page-title {
+  margin: 0 0 0.25rem;
+  font-family: var(--font-serif);
+  color: var(--accent-strong);
+  font-size: 0.98rem;
+}
+
+.bestiary-page-meta {
+  margin: 0 0 0.35rem;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.bestiary-page-text {
+  margin: 0;
+  color: var(--text);
+}
+
+.bestiary-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 11rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.bestiary-btn {
+  width: 100%;
+  text-align: left;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.86rem;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.bestiary-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.bestiary-btn[aria-current="true"] {
+  border-color: var(--accent-strong);
+  background: #2b2217;
+}
+
+.bestiary-btn:disabled {
+  color: var(--text-muted);
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 880px) {
+  .bottom-bar {
+    flex-direction: column;
+  }
+
+  .party-list {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .controls-list.battle-squares {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .profile-block {
+    align-self: flex-end;
+  }
+}
+
+/* ---- Scene stage (visual backdrop of the current place) ----
+   A wide hand-drawn picture of where you are standing, for sighted and
+   low-vision players. It carries no text and no controls, sits in its
+   own frame with real presence, and never crowds the words around it. */
+.scene-stage {
+  height: 232px;
+  border: 1px solid var(--border-bright);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  background: #bfe3f2;
+  transition: filter 220ms ease;
+}
+.scene-stage svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (max-width: 880px) {
+  .scene-stage {
+    height: 180px;
+  }
+}
+
+/* ---- Battle stage (visual mirror of the text HUD) ---- */
+.battle-stage {
+  position: relative;
+  height: 240px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #bfe3f2 0%, #dff0da 62%, #b9d99a 62.2%, #a5cc83 100%);
+  overflow: hidden;
+}
+.stage-enemy {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.stage-player {
+  position: absolute;
+  bottom: 10px;
+  left: 14px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.sprite { width: 104px; height: 104px; }
+.sprite svg { width: 100%; height: 100%; display: block; }
+.sprite-player svg { transform: scaleX(-1); }
+.stage-plate {
+  background: rgba(255, 253, 245, 0.94);
+  border: 2px solid #4a4438;
+  border-radius: 8px;
+  padding: 5px 9px 7px;
+  min-width: 128px;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18);
+}
+.plate-text {
+  display: block;
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: #2e2a20;
+  margin-bottom: 4px;
+  white-space: nowrap;
+}
+.hpbar {
+  height: 9px;
+  border-radius: 5px;
+  background: #d8d2c2;
+  border: 1px solid #8a8271;
+  overflow: hidden;
+}
+.hp-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 5px;
+  background: #57a639;
+  transition: width 0.45s ease;
+}
+.hp-fill.hp-mid { background: #e0a52e; }
+.hp-fill.hp-low { background: #cf4436; }
+
+/* Sprite idle life: a gentle bob so the field never sits frozen. */
+@keyframes sprite-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+.sprite { animation: sprite-bob 2.8s ease-in-out infinite; }
+.stage-player .sprite { animation-delay: 1.4s; }
+
+/* Tamer Menu (Dec 26, 2026): the Purse panel's Tamer label is a button. */
+.panel-meta-button {
+  background: none;
+  border: 1px solid var(--hatch-widget-border, #888);
+  border-radius: 6px;
+  padding: 2px 10px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.menu-list { display: flex; flex-direction: column; gap: 8px; }
+.menu-list button { padding: 10px 12px; text-align: left; cursor: pointer; }
+
+/* Honest save warning + copy/paste save text (Dec 26, 2026) */
+.storage-warning {
+  margin: 0 0 1rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  background: rgba(224, 123, 103, 0.14);
+  color: var(--text);
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.save-text-panel {
+  margin: 0 0 1.25rem;
+  padding: 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border-bright);
+  border-radius: 6px;
+}
+.save-text-area {
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  resize: vertical;
+  word-break: break-all;
+}
+.save-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+.save-text-hint {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+#tamer-menu .save-text-panel { margin: 0.75rem 0 0; }
+/* Starter-choice artwork (Lodge): each of the three starter choices
+   carries its monster's sprite beside the label, for eyes only (the
+   span is aria-hidden in the DOM and the spoken game is unchanged).
+   Spotlight (Nick's order, Dec 26, 2026): the choice being considered
+   — under keyboard/screen-reader focus or mouse/touch hover — stands
+   in a soft pool of light. The .btn-sprite::before layer is that pool:
+   a radial glow behind the sprite, lit only while its button carries
+   .spotlit (set by the shell on focus/hover). The spotlit sprite
+   lifts a little; the other two choices dim a step back
+   (.spotlight-dimmed), and the room's backdrop dims with them
+   (.scene-stage.spotlight-on). At rest, no pool, no dimming: all
+   three starters stand level and fully visible. A stage light,
+   not a disco. */
+.btn-sprite {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 76px;
+  height: 76px;
+  position: relative;
+}
+.btn-sprite::before {
+  content: '';
+  position: absolute;
+  inset: -26px -18px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 216, 122, 0.55) 0%,
+    rgba(255, 216, 122, 0.18) 48%,
+    rgba(255, 216, 122, 0) 72%
+  );
+  opacity: 0;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+}
+.btn-sprite svg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: block;
+  transition: transform 180ms ease, filter 180ms ease;
+}
+.action-btn.spotlit .btn-sprite::before {
+  opacity: 1;
+}
+.action-btn.spotlit .btn-sprite svg,
+.action-btn:focus .btn-sprite svg {
+  transform: scale(1.18) translateY(-3px);
+  filter: drop-shadow(0 0 10px var(--accent)) brightness(1.1);
+}
+.action-btn.spotlight-dimmed {
+  opacity: 0.55;
+  filter: brightness(0.78) saturate(0.8);
+}
+.scene-stage.spotlight-on {
+  filter: brightness(0.8) saturate(0.88);
+}
+
+@media (max-width: 520px) {
+  .party-list {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ---- Screen law layout (Nick, Dec 26, 2026) ---- */
+
+/* Visually hidden but fully present for assistive tech: the live
+   narration region lives here — invisible on screen, spoken aloud. */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
+
+/* The Tamer Menu opens as a sheet anchored to the profile at the
+   bottom right, above the bottom bar. */
+#tamer-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.6rem);
+  width: min(26rem, 92vw);
+  max-height: 78vh;
+  overflow-y: auto;
+  z-index: 40;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+#tamer-menu h3 {
+  margin: 0 0 0.6rem;
+  font-family: var(--font-serif);
+  color: var(--accent-strong);
+}
+
+/* In battle the fight owns the screen: the bottom bar (party strip
+   and profile) steps aside entirely, the stage grows to fill the
+   space, and the controls panel sheds its heading and frame so the
+   four squares sit bare along the bottom. */
+.game-shell.in-battle .bottom-bar {
+  display: none;
+}
+
+.game-shell.in-battle .controls-panel {
+  border: none;
+  background: none;
+  padding: 0;
+}
+
+.game-shell.in-battle .controls-panel .panel-header {
+  display: none;
+}
+
+.game-shell.in-battle .battle-stage {
+  height: 48vh;
+  min-height: 300px;
+}
+
+.game-shell.in-battle .sprite {
+  width: 156px;
+  height: 156px;
+}
+
+.game-shell.in-battle .battle-status {
+  border: none;
+  background: none;
+  padding: 0;
+}
