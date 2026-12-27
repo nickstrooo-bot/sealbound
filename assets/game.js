@@ -6461,6 +6461,7 @@ function wrapWorld(mod, engine) {
           if (arr.ok) {
             state.flags.roadStep = ROAD_LENGTH;
             state.flags.lastSafeTown = 'stonebridge';
+            try { if (window.__countMilestone) window.__countMilestone('sealbound-stonebridge'); } catch (e) {}
           }
           return { moved: arr.ok, encounter: null, arrivedTown: arr.ok ? 'stonebridge' : null, events: arr.events || [] };
         }
@@ -12468,6 +12469,7 @@ function handleEnemyDefeated(session, events) {
         state.player.badges.pages.push(w.pageId);
       }
       state.flags.wardenStonebridgeDefeated = true;
+      try { if (window.__countMilestone) window.__countMilestone('sealbound-warden'); } catch (e) {}
       events.push({ type: 'warden_win', text: w.outro });
       events.push({
         type: 'warden_win',
