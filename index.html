@@ -348,6 +348,13 @@
         fetch('https://abacus.jasoncameron.dev/hit/nickstrooo-games/sealbound-plays').catch(function () {});
       } catch (e) {}
     };
+    window.__countMilestone = function (key) {
+      try {
+        if (sessionStorage.getItem('pcm_' + key)) return;
+        sessionStorage.setItem('pcm_' + key, '1');
+        fetch('https://abacus.jasoncameron.dev/hit/nickstrooo-games/' + key).catch(function () {});
+      } catch (e) {}
+    };
     document.addEventListener('click', function (e) {
       var t = e.target;
       while (t && t !== document) {

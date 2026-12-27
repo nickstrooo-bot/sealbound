@@ -6637,6 +6637,7 @@ function wrapBattle(mod, engine) {
           if (view.isOver && view.result === 'win' && options.isWarden) {
             state.flags.wardenStonebridgeDefeated = true;
             state.flags.wardenOssianDefeated = true;
+            try { if (window.__countMilestone) window.__countMilestone('sealbound-warden'); } catch (e) {}
           }
           return {
             finished: view.isOver,
@@ -13873,6 +13874,7 @@ function walkRoad(state, direction, rng) {
     if (nextStep >= ROAD_LENGTH) {
       state.flags.roadStep = ROAD_LENGTH;
       state.player.location = 'stonebridge';
+      try { if (window.__countMilestone) window.__countMilestone('sealbound-stonebridge'); } catch (e) {}
       state.flags.lastSafeTown = 'stonebridge';
       events.push({
         type: 'narration',
