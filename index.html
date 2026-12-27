@@ -2,20 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="color-scheme" content="light dark">
-  <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
-       lives outside the artifact's routes and 404s. -->
-  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SEALBOUND — Voice-First Monster-Tamer RPG</title>
-  <link rel="stylesheet" href="assets/ui/styles.css">
-  <style>
-    /* Host-only additions: phone tap targets and clearance for the phone
-       host's bottom bar. The game's own styles live in assets/ui/styles.css,
-       carried over unchanged. */
-    button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
-    body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
-  </style>
+  <link rel="stylesheet" href="./ui/styles.css">
 </head>
 <body>
   <nav class="skip-links" aria-label="Skip links">
@@ -53,38 +42,13 @@
             <span class="btn-desc">Start a fresh journey in Hollowbrook.</span>
           </span>
         </button>
-        <button id="btn-continue-game" type="button" class="action-btn">
+        <button id="btn-continue-game" type="button" class="action-btn" disabled>
           <span class="key-badge" aria-hidden="true">2</span>
           <span class="btn-body">
             <span class="btn-label">Continue Saved Journey</span>
-            <span id="btn-continue-desc" class="btn-desc">Resume your chronicle from browser storage.</span>
+            <span class="btn-desc">Resume your chronicle from browser storage.</span>
           </span>
         </button>
-      </div>
-
-      <p id="title-status" class="title-status" role="status" aria-live="polite"></p>
-
-      <p id="title-storage-warning" class="storage-warning" role="note" hidden>
-        Warning: this browser view cannot keep its storage when the page closes, so your chronicle here is session-only and will be gone when you leave. Before exiting, use Copy Save Text or Download Save File below and keep that copy somewhere safe — you can paste or import it back next time.
-      </p>
-
-      <div class="title-save-tools" role="group" aria-label="Save file tools">
-        <button id="btn-export-save" type="button" class="util-btn">Download Save File</button>
-        <button id="btn-import-save" type="button" class="util-btn">Import Save File</button>
-        <button id="btn-copy-save" type="button" class="util-btn">Copy Save Text</button>
-        <button id="btn-paste-save" type="button" class="util-btn">Paste Save Text</button>
-        <input id="import-save-file" type="file" accept="application/json,.json" hidden>
-      </div>
-
-      <div id="title-save-text-panel" class="save-text-panel" hidden>
-        <label for="title-save-text-area" class="field-label" id="title-save-text-label">Save text</label>
-        <textarea id="title-save-text-area" class="save-text-area" rows="6" spellcheck="false"></textarea>
-        <div class="save-text-actions">
-          <button id="btn-title-paste-confirm" type="button" class="util-btn" hidden>Import Pasted Save</button>
-          <button id="btn-title-continue-after-import" type="button" class="util-btn" hidden>Continue Now</button>
-          <button id="btn-title-save-text-close" type="button" class="util-btn">Close</button>
-        </div>
-        <p class="save-text-hint">For Copy: select all of the text above and copy it into a note you keep. For Paste: paste your saved text above, then choose Import Pasted Save.</p>
       </div>
 
       <div class="title-footer">
@@ -220,9 +184,8 @@
         <button type="button" id="player-meta" class="panel-meta panel-meta-button profile-btn" aria-expanded="false" aria-controls="tamer-menu">Tamer</button>
 
         <!-- The Tamer Menu (the profile): everything a player digs into
-             lives behind this one door — saving, the save-text bridge,
-             the Controls reference, the Chronicle, the Purse & Seals,
-             and the Bestiary. -->
+             lives behind this one door — saving, the Controls reference,
+             the Chronicle, the Purse & Seals, and the Bestiary. -->
         <section id="tamer-menu" class="panel" aria-labelledby="tamer-menu-heading" hidden>
           <div class="panel-header">
             <h2 id="tamer-menu-heading">Tamer Menu</h2>
@@ -234,20 +197,9 @@
             <button type="button" id="btn-menu-purse">Purse &amp; Seals</button>
             <button type="button" id="btn-menu-bestiary">Bestiary</button>
             <button type="button" id="btn-menu-download">Download Save File</button>
-            <button type="button" id="btn-menu-copy">Copy Save Text</button>
-            <button type="button" id="btn-menu-paste">Paste Save Text</button>
             <button type="button" id="btn-menu-title">Return to Title</button>
             <button type="button" id="btn-menu-delete">Delete Saved Game</button>
             <button type="button" id="btn-menu-close">Close Menu</button>
-          </div>
-          <div id="tamer-save-text-panel" class="save-text-panel" hidden>
-            <label for="tamer-save-text-area" class="field-label" id="tamer-save-text-label">Save text</label>
-            <textarea id="tamer-save-text-area" class="save-text-area" rows="6" spellcheck="false"></textarea>
-            <div class="save-text-actions">
-              <button type="button" id="btn-menu-paste-confirm" hidden>Import Pasted Save</button>
-              <button type="button" id="btn-menu-save-text-close">Close</button>
-            </div>
-            <p class="save-text-hint">For Copy: select all of the text above and copy it into a note you keep. For Paste: paste your saved text above, then choose Import Pasted Save.</p>
           </div>
           <div id="tamer-menu-confirm" hidden>
             <p id="tamer-menu-confirm-text"></p>
@@ -334,10 +286,16 @@
     ></div>
   </div>
 
-  <!-- The game code is the original engine/world/battle/ui code, bundled
-       into one classic script (assets/game.js) so this hosted shell can run
-       it; the original ES-module sources are kept verbatim alongside it
-       under assets/engine/, assets/world/, assets/battle/ and assets/ui/. -->
-  <script src="assets/game.js"></script>
+  <script>
+    /* Play counter: anonymous. Counts game starts only; stores nothing about the player. */
+    window.__countPlay = function (game) {
+      try {
+        if (sessionStorage.getItem('pc_' + game)) return;
+        sessionStorage.setItem('pc_' + game, '1');
+        fetch('https://abacus.jasoncameron.dev/hit/nickstrooo-games/' + game + '-plays').catch(function () {});
+      } catch (e) {}
+    };
+  </script>
+  <script type="module" src="./ui/app.js"></script>
 </body>
 </html>
