@@ -6597,7 +6597,13 @@ function wrapBattle(mod, engine) {
               })),
             };
           },
-          step: (action) => battleStub.stepBattleTurn(session, action),
+          step: (action) => {
+            const res = battleStub.stepBattleTurn(session, action);
+            if (res.finished && res.result === 'win' && session.options.isWarden) {
+              try { if (window.__countMilestone) window.__countMilestone('sealbound-warden'); } catch (e) {}
+            }
+            return res;
+          },
         };
       },
       runBattle: (state, enemyTeam, options = {}, rng) =>
@@ -6840,6 +6846,11 @@ async function initApp({
     narrationLog: doc.getElementById('narration-log'),
     narrationCount: doc.getElementById('narration-count'),
     narrationLive: doc.getElementById('narration-live'),
+    tabBar: doc.getElementById('tab-bar'),
+    tabMonsters: doc.getElementById('tab-monsters'),
+    tabItems: doc.getElementById('tab-items'),
+    tabProfile: doc.getElementById('tab-profile'),
+    tabTravel: doc.getElementById('tab-travel'),
     battleTicker: doc.getElementById('battle-ticker'),
     sceneStage: doc.getElementById('scene-stage'),
     battleStatus: doc.getElementById('battle-status'),
@@ -7014,12 +7025,62 @@ async function initApp({
     // was when the log stood on the main screen. Only the newest few
     // lines are kept in the region; the Chronicle holds the history.
     if (els.narrationLive) {
-      els.narrationLive.appendChild(createEl(doc, 'p', '', entry.text));
+      const liveLine = createEl(doc, 'p', '', entry.text);
+      if (entry && entry.id != null) {
+        liveLine.dataset.entryId = String(entry.id);
+      }
+      els.narrationLive.appendChild(liveLine);
       while (els.narrationLive.children.length > 6) {
         els.narrationLive.removeChild(els.narrationLive.firstChild);
       }
     }
     updateBattleTicker();
+  }
+
+  // Scene-change speech discipline (Dec 29, 2026): a screen reader
+  // speaks the live region's lines in the order they arrive, so lines
+  // queued under one scene kept talking into the next — a finished
+  // battle still narrating itself over the town, a shop's chatter
+  // following the player onto the road. The bus keeps every line (the
+  // Chronicle is untouched); what changes is the live region: when the
+  // scene signature changes, lines that were already on the region
+  // under the old scene are removed before the new scene's lines are
+  // heard, so stale speech is cancelled instead of spilling over.
+  // Lines emitted by the very action that changed the scene (the
+  // outcome of a flee, the words of arrival) carry newer entry ids
+  // than the boundary and are kept — they belong to the new scene.
+  let liveSceneSig = null;
+  let liveSceneBoundaryId = 0;
+
+  function sceneSignatureFor(snap) {
+    if (!snap || snap.screen === 'title') return 'title';
+    if (snap.battle) return 'battle';
+    return `field|${snap.location?.id || ''}|${snap.subview || 'main'}`;
+  }
+
+  function flushStaleLiveSpeech(snap) {
+    const sig = sceneSignatureFor(snap);
+    if (liveSceneSig === null) {
+      liveSceneSig = sig;
+      const last = narration.getLast();
+      liveSceneBoundaryId = last && typeof last.id === 'number' ? last.id : 0;
+      return;
+    }
+    if (sig !== liveSceneSig) {
+      if (els.narrationLive) {
+        for (const child of Array.from(els.narrationLive.children)) {
+          const id = Number(child.dataset?.entryId || 0);
+          if (id <= liveSceneBoundaryId) {
+            els.narrationLive.removeChild(child);
+          }
+        }
+      }
+      liveSceneSig = sig;
+    }
+    const last = narration.getLast();
+    if (last && typeof last.id === 'number') {
+      liveSceneBoundaryId = last.id;
+    }
   }
 
   function clearChildren(node) {
@@ -7244,10 +7305,210 @@ async function initApp({
     if (els.sceneStage) classRemove(els.sceneStage, 'spotlight-on');
   }
 
+  // Desktop tab bar (Nick's design, Dec 29, 2026): on a computer the
+  // field interface is four tabs — Monsters, Items, Profile, Travel —
+  // moved through with the Left and Right Arrow keys. Up and Down
+  // browse within the open tab; Enter chooses. Travel sits immediately
+  // before Monsters when the cycle wraps, per Nick's placement. The
+  // tabs are a lens over the panel area only: switching never touches
+  // the controller's state, and every Enter lands on an existing door
+  // (the party status popup, the road draught list, the Tamer Menu).
+  // Inside a place (market, vault, draught list) the Travel tab owns
+  // the panel until the player steps back out. In battle the bar steps
+  // aside entirely — only the four battle squares exist. On a phone
+  // nothing changes: the bar is hidden in touch layouts (styles.css)
+  // and the keyboard layer below never engages without a fine pointer.
+  const TAB_ORDER = ['monsters', 'items', 'profile', 'travel'];
+  const TAB_HEADINGS = {
+    monsters: 'Monsters — Your Party',
+    items: 'Items — Seals and Draughts',
+    profile: 'Profile — Your Standing',
+  };
+  let activeTab = 'travel';
+
+  function tabButtonFor(id) {
+    if (id === 'monsters') return els.tabMonsters;
+    if (id === 'items') return els.tabItems;
+    if (id === 'profile') return els.tabProfile;
+    if (id === 'travel') return els.tabTravel;
+    return null;
+  }
+
+  function tabBarEngaged() {
+    if (!els.tabBar || els.tabBar.hidden) return false;
+    if (win && typeof win.matchMedia === 'function') {
+      try {
+        return win.matchMedia('(pointer: fine)').matches;
+      } catch {
+        return true;
+      }
+    }
+    return true;
+  }
+
+  function effectiveTab(snap) {
+    if (!snap || snap.battle) return null;
+    if (snap.subview && snap.subview !== 'main') return 'travel';
+    return activeTab;
+  }
+
+  function renderTabs(snap) {
+    if (!els.tabBar) return;
+    const show = Boolean(snap) && snap.screen !== 'title' && !snap.battle;
+    els.tabBar.hidden = !show;
+    if (!show) return;
+    const eff = effectiveTab(snap) || 'travel';
+    for (const id of TAB_ORDER) {
+      const btn = tabButtonFor(id);
+      if (!btn) continue;
+      const on = id === eff;
+      btn.setAttribute('aria-selected', String(on));
+      btn.className = 'tab-btn' + (on ? ' tab-active' : '');
+    }
+  }
+
+  function switchTab(delta, moveFocus) {
+    const idx = TAB_ORDER.indexOf(activeTab);
+    activeTab = TAB_ORDER[(idx + delta + TAB_ORDER.length) % TAB_ORDER.length];
+    render(controller.getSnapshot());
+    if (moveFocus) {
+      const btn = tabButtonFor(activeTab);
+      if (btn && typeof btn.focus === 'function') btn.focus();
+    }
+  }
+
+  // Rows for the tab panels, in the same shape as the context actions
+  // ({ key, badge, label, desc, disabled, sprite, run }) so one button
+  // construction serves both. A row's label and description are its
+  // accessible text: browsing onto a row is how its facts are heard,
+  // so reference rows are never disabled — a disabled button cannot
+  // be focused, and an unfocusable row would be a silent one.
+  function tabPanelRows(snap) {
+    if (activeTab === 'monsters') {
+      if (!snap.party.length) {
+        return [
+          {
+            key: 'monsters-empty',
+            badge: '·',
+            label: 'No bound monsters yet',
+            desc: 'Your party is empty.',
+            disabled: false,
+            sprite: null,
+            run: null,
+          },
+        ];
+      }
+      return snap.party.map((mon, idx) => ({
+        key: `monsters-${idx}`,
+        badge: String(idx + 1),
+        label: `${mon.name} (Lv ${mon.level})`,
+        desc: `HP ${mon.hp}/${mon.maxHp} · ${mon.types.join('/')} · ${mon.sealTier} seal${
+          mon.status ? ` · Status: ${mon.status}` : mon.hp > 0 ? ' · Ready' : ' · Fallen'
+        }`,
+        disabled: false,
+        sprite: null,
+        run: () => controller.openPartyStatus(idx),
+      }));
+    }
+    if (activeTab === 'items') {
+      const rows = [
+        ['Clay Seal', snap.seals?.clay || 0, 'For binding wild monsters.'],
+        ['Iron Seal', snap.seals?.iron || 0, 'A stronger binding than clay.'],
+        ['Silver Seal', snap.seals?.silver || 0, 'A stronger binding than iron.'],
+        ['Sovereign Seal', snap.seals?.sovereign || 0, 'The strongest binding of all.'],
+      ].map(([label, count, note]) => ({
+        key: `items-${label}`,
+        badge: '·',
+        label: `${label} — ${count}`,
+        desc: note,
+        disabled: false,
+        sprite: null,
+        run: null,
+      }));
+      const draughts = snap.items?.draught || 0;
+      const draughtAction = snap.actions.find((a) => a.id === 'road_draught');
+      rows.push({
+        key: 'items-draught',
+        badge: '·',
+        label: `Draught — ${draughts}`,
+        desc:
+          draughts > 0
+            ? draughtAction
+              ? 'Restores 25 health. Choose it to pick a monster to mend.'
+              : 'Restores 25 health. Draughts are drunk on the road.'
+            : 'None in your pouch.',
+        disabled: false,
+        sprite: null,
+        run: draughtAction ? () => controller.invokeAction(draughtAction.id) : null,
+      });
+      return rows;
+    }
+    if (activeTab === 'profile') {
+      const crestCount = snap.player?.crests?.length || 0;
+      const pageCount = snap.player?.pages?.length || 0;
+      const boundCount = (snap.party?.length || 0) + (snap.storageCount || 0);
+      const openMenuDoor = (btn) => () => {
+        if (tamerEls.menu && tamerEls.menu.hidden && els.playerMeta) {
+          els.playerMeta.click();
+        }
+        if (btn && typeof btn.click === 'function') btn.click();
+      };
+      return [
+        {
+          key: 'profile-standing',
+          badge: '·',
+          label: `Tamer ${snap.player?.name || ''}`,
+          desc: `${snap.location?.name || ''} · ${snap.player?.coin || 0} coin · ${crestCount} crest${
+            crestCount === 1 ? '' : 's'
+          } · ${pageCount} torn page${pageCount === 1 ? '' : 's'} · ${boundCount} bound monster${
+            boundCount === 1 ? '' : 's'
+          }.`,
+          disabled: false,
+          sprite: null,
+          run: () => {
+            if (tamerEls.menu && tamerEls.menu.hidden && els.playerMeta) {
+              els.playerMeta.click();
+            }
+          },
+        },
+        {
+          key: 'profile-chronicle',
+          badge: '·',
+          label: 'Chronicle',
+          desc: 'Every line spoken on your journey, kept in order.',
+          disabled: false,
+          sprite: null,
+          run: openMenuDoor(tamerEls.btnChronicle),
+        },
+        {
+          key: 'profile-purse',
+          badge: '·',
+          label: 'Purse & Seals',
+          desc: 'Coin, draughts, seals, crests, and pages.',
+          disabled: false,
+          sprite: null,
+          run: openMenuDoor(tamerEls.btnPurse),
+        },
+        {
+          key: 'profile-bestiary',
+          badge: '·',
+          label: 'Bestiary',
+          desc: 'The monsters you have met, and the pages you carry.',
+          disabled: false,
+          sprite: null,
+          run: openMenuDoor(tamerEls.btnBestiary),
+        },
+      ];
+    }
+    return [];
+  }
+
   function renderControls(snap) {
     if (!els.controlsList) return;
+    const effTab = effectiveTab(snap);
+    const panelMode = Boolean(effTab) && effTab !== 'travel';
     if (els.controlsHeading) {
-      els.controlsHeading.textContent = controlsTitleFor(snap);
+      els.controlsHeading.textContent = panelMode ? TAB_HEADINGS[effTab] : controlsTitleFor(snap);
     }
 
     // Battle presentation (Nick's screen law): at the battle root the
@@ -7265,35 +7526,64 @@ async function initApp({
       classRemove(els.sceneStage, 'spotlight-on');
     }
 
+    // One row shape for both contents: the context actions (Travel,
+    // and every battle list) and the desktop tab panels.
+    const rows = panelMode
+      ? tabPanelRows(snap)
+      : snap.actions.map((act) => ({
+          key: `act-${act.id}`,
+          badge: act.key || '·',
+          label: act.label,
+          desc: act.description,
+          disabled: act.disabled,
+          sprite: act.sprite || null,
+          actionId: act.id,
+          actionIndex: act.index,
+          run: () => controller.invokeAction(act.id),
+        }));
+
     const activeEl = doc.activeElement;
     const focusWasInControls = Boolean(activeEl && els.controlsList.contains && els.controlsList.contains(activeEl));
-    const sig = `${snap.screen}|${snap.subview}|${snap.location?.id}|${snap.actions.map((a) => `${a.id}:${a.disabled}`).join(',')}`;
+    const focusKey = focusWasInControls ? activeEl.dataset?.rowKey || null : null;
+    const sig = `${snap.screen}|${snap.subview}|${snap.location?.id}|${effTab || ''}|${rows
+      .map((r) => `${r.key}:${r.label}:${r.desc || ''}:${r.disabled}`)
+      .join(',')}`;
+
+    // Rebuild only when what the list shows has actually changed
+    // (Dec 29, 2026): the list used to be torn down and rebuilt on
+    // every render, which destroyed a screen-reader player's place
+    // mid-browse — in a fight, every turn landed them back on the
+    // first square, hearing only that one described. An unchanged
+    // signature leaves the standing buttons, and their focus, alone.
+    if (sig === lastActionSignature) return;
+    lastActionSignature = sig;
 
     clearChildren(els.controlsList);
-    snap.actions.forEach((act) => {
+    rows.forEach((row) => {
       const btn = createEl(doc, 'button', battleRoot ? 'action-btn battle-square' : 'action-btn');
       btn.type = 'button';
-      btn.disabled = act.disabled;
-      btn.dataset.actionId = act.id;
-      btn.dataset.actionIndex = String(act.index);
+      btn.disabled = row.disabled;
+      btn.dataset.rowKey = row.key;
+      if (row.actionId) btn.dataset.actionId = row.actionId;
+      if (row.actionIndex != null) btn.dataset.actionIndex = String(row.actionIndex);
 
-      const badge = createEl(doc, 'span', 'key-badge', act.key || '·');
+      const badge = createEl(doc, 'span', 'key-badge', row.badge);
       badge.setAttribute('aria-hidden', 'true');
 
       const body = createEl(doc, 'span', 'btn-body');
-      body.appendChild(createEl(doc, 'span', 'btn-label', act.label));
-      if (act.description && !battleRoot) {
-        body.appendChild(createEl(doc, 'span', 'btn-desc', act.description));
+      body.appendChild(createEl(doc, 'span', 'btn-label', row.label));
+      if (row.desc && !battleRoot) {
+        body.appendChild(createEl(doc, 'span', 'btn-desc', row.desc));
       }
 
       btn.appendChild(badge);
-      if (act.sprite) {
+      if (row.sprite) {
         // Sighted-only artwork riding with the choice (the Lodge starter
         // selection): pure decoration for eyes — aria-hidden, and it
         // never touches the label, the description, or the narration.
         const art = createEl(doc, 'span', 'btn-sprite');
         art.setAttribute('aria-hidden', 'true');
-        art.innerHTML = getSprite(act.sprite) || '';
+        art.innerHTML = getSprite(row.sprite) || '';
         btn.appendChild(art);
         // Spotlight follows consideration: keyboard/screen-reader
         // focus and mouse/touch hover both light the starter up.
@@ -7305,17 +7595,21 @@ async function initApp({
         });
       }
       btn.appendChild(body);
-      btn.addEventListener('click', () => controller.invokeAction(act.id));
+      if (row.run) {
+        btn.addEventListener('click', () => row.run());
+      }
       els.controlsList.appendChild(btn);
     });
 
-    if (focusWasInControls && sig !== lastActionSignature) {
-      const firstEnabled = Array.from(els.controlsList.children).find((b) => !b.disabled);
-      if (firstEnabled && typeof firstEnabled.focus === 'function') {
-        firstEnabled.focus();
+    if (focusWasInControls) {
+      const children = Array.from(els.controlsList.children);
+      const target =
+        (focusKey && children.find((b) => b.dataset?.rowKey === focusKey && !b.disabled)) ||
+        children.find((b) => !b.disabled);
+      if (target && typeof target.focus === 'function') {
+        target.focus();
       }
     }
-    lastActionSignature = sig;
   }
 
   // The party strip (Nick's design correction, Dec 26, 2026): the six
@@ -7589,6 +7883,8 @@ async function initApp({
 
   function render(snap) {
     syncMuteButtons();
+    flushStaleLiveSpeech(snap);
+    renderTabs(snap);
 
     if (snap.screen === 'title') {
       music.stop();
@@ -8006,6 +8302,7 @@ async function initApp({
     'Press R to hear the last spoken line again.',
     'Press S to save your chronicle.',
     'Press M to turn the sound on or off.',
+    'On a computer, the Left and Right Arrow keys move between the Monsters, Items, Profile, and Travel tabs at the bottom of the screen. The Up and Down Arrow keys move within the tab you are on, and Enter chooses.',
   ];
   if (tamerEls.btnControls) {
     tamerEls.btnControls.addEventListener('click', () => {
@@ -8321,6 +8618,52 @@ async function initApp({
 
     if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowRight' || key === 'ArrowLeft') {
       if (!els.controlsList) return;
+      const snap = controller.getSnapshot();
+      const tabsLive =
+        tabBarEngaged() && !snap.battle && (!snap.subview || snap.subview === 'main');
+      const onTabButton = TAB_ORDER.some((id) => tabButtonFor(id) === doc.activeElement);
+      const inControls = Boolean(
+        els.controlsList.contains && els.controlsList.contains(doc.activeElement)
+      );
+
+      // Left and Right belong to the tabs on a desktop in the field:
+      // they cycle Monsters, Items, Profile, Travel — and wrap from
+      // Travel back around to Monsters. In battle, inside a place, or
+      // without the tab layer engaged, they keep their older meaning
+      // (movement within the list) in the fall-through below.
+      if (
+        tabsLive &&
+        (key === 'ArrowRight' || key === 'ArrowLeft') &&
+        (onTabButton || inControls || (doc.body && doc.activeElement === doc.body))
+      ) {
+        ev.preventDefault();
+        switchTab(key === 'ArrowRight' ? 1 : -1, true);
+        return;
+      }
+
+      // Down from a tab button steps into the open tab's rows.
+      if (tabsLive && onTabButton && key === 'ArrowDown') {
+        const first = Array.from(els.controlsList.children).find((b) => !b.disabled);
+        if (first) {
+          ev.preventDefault();
+          if (typeof first.focus === 'function') first.focus();
+        }
+        return;
+      }
+
+      // Up from the panel's first row steps back onto its tab button.
+      if (tabsLive && inControls && key === 'ArrowUp') {
+        const panelButtons = Array.from(els.controlsList.children).filter((b) => !b.disabled);
+        if (panelButtons.length && doc.activeElement === panelButtons[0]) {
+          const btn = tabButtonFor(effectiveTab(snap) || 'travel');
+          if (btn) {
+            ev.preventDefault();
+            if (typeof btn.focus === 'function') btn.focus();
+            return;
+          }
+        }
+      }
+
       const buttons = Array.from(els.controlsList.children).filter((b) => !b.disabled);
       if (!buttons.length) return;
       ev.preventDefault();
@@ -8337,6 +8680,23 @@ async function initApp({
     doc.addEventListener('keydown', handleKeyDown);
   } else if (win && win.addEventListener) {
     win.addEventListener('keydown', handleKeyDown);
+  }
+
+  // Tab bar wiring: choosing a tab swaps the panel beneath it. A
+  // keyboard-born click (detail 0 — Enter or Space on the button)
+  // also steps down into the panel's first row, so Enter on a tab is
+  // a way in, not a dead stop.
+  for (const id of TAB_ORDER) {
+    const tabBtn = tabButtonFor(id);
+    if (!tabBtn || typeof tabBtn.addEventListener !== 'function') continue;
+    tabBtn.addEventListener('click', (ev) => {
+      activeTab = id;
+      render(controller.getSnapshot());
+      if (ev && ev.detail === 0 && els.controlsList) {
+        const first = Array.from(els.controlsList.children).find((b) => !b.disabled);
+        if (first && typeof first.focus === 'function') first.focus();
+      }
+    });
   }
 
   narration.subscribe(appendNarrationEntry);

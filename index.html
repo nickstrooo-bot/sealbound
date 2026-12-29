@@ -166,6 +166,21 @@
       </section>
     </main>
 
+    <!-- Desktop tab bar (Dec 29, 2026): the field interface on a
+         computer, organized as four tabs along the bottom of the
+         screen — Monsters, Items, Profile, Travel — cycled with the
+         Left and Right Arrow keys (Travel wraps back to Monsters).
+         The bar only lenses the controls panel; it holds no game
+         state. In battle it is hidden and the four battle squares
+         stand alone. In touch layouts it is not displayed at all
+         (styles.css), so the phone game is exactly as it was. -->
+    <nav id="tab-bar" class="tab-bar" role="tablist" aria-label="Game sections" hidden>
+      <button type="button" id="tab-monsters" class="tab-btn" role="tab" aria-selected="false" data-tab="monsters">Monsters</button>
+      <button type="button" id="tab-items" class="tab-btn" role="tab" aria-selected="false" data-tab="items">Items</button>
+      <button type="button" id="tab-profile" class="tab-btn" role="tab" aria-selected="false" data-tab="profile">Profile</button>
+      <button type="button" id="tab-travel" class="tab-btn tab-active" role="tab" aria-selected="true" data-tab="travel">Travel</button>
+    </nav>
+
     <!-- Monster status popup: summoned by choosing a monster in the
          Party strip; it is not a standing panel and exists only while
          open. Functional UI (not decoration): every fact here is also
@@ -287,6 +302,7 @@
               id="narration-log"
               class="narration-log"
               role="log"
+              aria-live="off"
               aria-relevant="additions text"
               aria-atomic="false"
               tabindex="0"
@@ -338,30 +354,50 @@
        into one classic script (assets/game.js) so this hosted shell can run
        it; the original ES-module sources are kept verbatim alongside it
        under assets/engine/, assets/world/, assets/battle/ and assets/ui/. -->
-  <!-- Play counter: anonymous. Counts journey starts (Begin New Game /
-       Continue clicks) only; stores nothing about the player. -->
+  <!-- Play counter: anonymous and invisible. Counts journey starts
+       (Begin New Game / Continue) once per browser session — mouse,
+       touch, and the title screen's number keys all reach those buttons
+       as clicks, so every way in is counted. The game code also pings
+       two milestone counters through __countMilestone below, at most
+       once per session each: 'sealbound-stonebridge' when a journey
+       first reaches Stonebridge, and 'sealbound-warden' when Warden
+       Ossian Grey is beaten. Stores nothing about the player and shows
+       nothing on screen; if the count service is unreachable the game
+       is unaffected. -->
   <script>
-    window.__countPlay = function () {
-      try {
-        if (sessionStorage.getItem('pc_sealbound')) return;
-        sessionStorage.setItem('pc_sealbound', '1');
-        fetch('https://abacus.jasoncameron.dev/hit/nickstrooo-games/sealbound-plays').catch(function () {});
-      } catch (e) {}
-    };
-    window.__countMilestone = function (key) {
-      try {
-        if (sessionStorage.getItem('pcm_' + key)) return;
-        sessionStorage.setItem('pcm_' + key, '1');
-        fetch('https://abacus.jasoncameron.dev/hit/nickstrooo-games/' + key).catch(function () {});
-      } catch (e) {}
-    };
-    document.addEventListener('click', function (e) {
-      var t = e.target;
-      while (t && t !== document) {
-        if (t.id === 'btn-new-game' || t.id === 'btn-continue-game') { window.__countPlay(); return; }
-        t = t.parentNode;
-      }
-    }, true);
+    (function () {
+      var counted = false;
+      window.__countPlay = function () {
+        if (counted) return;
+        counted = true;
+        try {
+          if (sessionStorage.getItem('pc_sealbound')) return;
+          sessionStorage.setItem('pc_sealbound', '1');
+        } catch (e) { /* storage unavailable: the in-memory flag above still stops double-counts this session */ }
+        try {
+          fetch('https://abacus.jasoncameron.dev/hit/nickstrooo-games/sealbound-plays').catch(function () {});
+        } catch (e) {}
+      };
+      var milestoneCounted = {};
+      window.__countMilestone = function (key) {
+        if (milestoneCounted[key]) return;
+        milestoneCounted[key] = true;
+        try {
+          if (sessionStorage.getItem('pcm_' + key)) return;
+          sessionStorage.setItem('pcm_' + key, '1');
+        } catch (e) { /* storage unavailable: in-memory flag still guards this session */ }
+        try {
+          fetch('https://abacus.jasoncameron.dev/hit/nickstrooo-games/' + key).catch(function () {});
+        } catch (e) {}
+      };
+      document.addEventListener('click', function (e) {
+        var t = e.target;
+        while (t && t !== document) {
+          if (t.id === 'btn-new-game' || t.id === 'btn-continue-game') { window.__countPlay(); return; }
+          t = t.parentNode;
+        }
+      }, true);
+    })();
   </script>
   <script src="assets/game.js"></script>
 </body>

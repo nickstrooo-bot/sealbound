@@ -1023,3 +1023,57 @@ a:focus-visible {
   background: none;
   padding: 0;
 }
+
+/* Desktop tab bar (Dec 29, 2026): the four field tabs — Monsters,
+   Items, Profile, Travel — as a strip between the stage column and
+   the bottom bar. The active tab is lit; the rest sit quiet. In
+   battle the bar is gone (the four squares stand alone), and in
+   touch layouts it is never displayed: the phone game is untouched. */
+.tab-bar {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.tab-bar[hidden] {
+  display: none;
+}
+
+.tab-btn {
+  flex: 1;
+  min-width: 7rem;
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.6rem 0.8rem;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.tab-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tab-btn.tab-active {
+  background: #2f271f;
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.game-shell.in-battle .tab-bar {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .tab-bar {
+    display: none !important;
+  }
+}
