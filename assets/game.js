@@ -7024,7 +7024,10 @@ async function initApp({
     // moment it happens — the spoken game is word-for-word the game it
     // was when the log stood on the main screen. Only the newest few
     // lines are kept in the region; the Chronicle holds the history.
-    if (els.narrationLive) {
+    // While the game's own voice is on (Tab), the mirror is skipped —
+    // the line is spoken by synthesis instead, just below, so the two
+    // voices never speak the same line at once.
+    if (els.narrationLive && !spokenNarrationOn) {
       const liveLine = createEl(doc, 'p', '', entry.text);
       if (entry && entry.id != null) {
         liveLine.dataset.entryId = String(entry.id);
@@ -7034,7 +7037,98 @@ async function initApp({
         els.narrationLive.removeChild(els.narrationLive.firstChild);
       }
     }
+    if (spokenNarrationOn) {
+      speakWithGameVoice(entry.text);
+    }
     updateBattleTicker();
+  }
+
+  // Spoken narration mode (Nick's ruling, Dec 29, 2026): the game's
+  // voice has always been the player's screen reader, speaking the
+  // hidden live region's lines. Tab now offers the other route — the
+  // game speaks for itself, voicing each narration line through
+  // speech synthesis. While the game's own voice is on, lines are
+  // NOT mirrored into the live region, so a player running a screen
+  // reader as well never hears double speech; the Chronicle still
+  // records every line either way. Tab again hands the telling back
+  // to the screen reader and the live region resumes, word for word
+  // as it has always worked. The mode starts OFF — the screen-reader
+  // route is the default — and lasts for the session only; it is
+  // never written to the save.
+  let spokenNarrationOn = false;
+
+  function speechSynth() {
+    if (!win || (typeof win !== 'object' && typeof win !== 'function')) return null;
+    const synth = win.speechSynthesis;
+    if (!synth || typeof synth.speak !== 'function') return null;
+    if (typeof win.SpeechSynthesisUtterance !== 'function') return null;
+    return synth;
+  }
+
+  function speakWithGameVoice(text) {
+    if (!spokenNarrationOn) return false;
+    const synth = speechSynth();
+    if (!synth) return false;
+    try {
+      synth.speak(new win.SpeechSynthesisUtterance(text));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function cancelGameVoice() {
+    const synth = speechSynth();
+    if (!synth || typeof synth.cancel !== 'function') return;
+    try {
+      synth.cancel();
+    } catch {
+      // Best effort: a voice that will not stop is left to finish.
+    }
+  }
+
+  // The mode switch announces itself through whichever channel is
+  // active AFTER the switch: turning the game's voice on is spoken
+  // by that voice; turning it off is spoken by the screen reader
+  // through the live region. If this machine has no synthesis voice
+  // to lend, the mode refuses to arm — the live region is never
+  // muted into silence.
+  function toggleSpokenNarration() {
+    if (!spokenNarrationOn && !speechSynth()) {
+      narration.emit({
+        type: 'system',
+        text: 'This machine has no voice of its own to lend, so your screen reader keeps the telling.',
+      });
+      render(controller.getSnapshot());
+      return;
+    }
+    spokenNarrationOn = !spokenNarrationOn;
+    if (!spokenNarrationOn) cancelGameVoice();
+    narration.emit({
+      type: 'system',
+      text: spokenNarrationOn
+        ? 'The game speaks for itself now. Press Tab again to hand the telling back to your screen reader.'
+        : 'Your screen reader has the telling again. Press Tab if you want the game to speak for itself.',
+    });
+    // Lines spoken from a key press belong to the scene on screen
+    // right now; the render pins the speech-queue boundary past
+    // them, so a scene change that follows cannot mistake them for
+    // the new scene's own opening lines and keep them alive in it.
+    render(controller.getSnapshot());
+  }
+
+  // The game's own voice obeys the same scene discipline as the live
+  // region: when the scene changes, synthesis still queued from the
+  // old scene is dropped, and only the lines the boundary keeps —
+  // the ones the scene-changing action itself just said — are
+  // spoken again in the new scene.
+  function flushGameVoiceQueue() {
+    cancelGameVoice();
+    for (const entry of narration.getEntries()) {
+      if (entry.id > liveSceneBoundaryId) {
+        speakWithGameVoice(entry.text);
+      }
+    }
   }
 
   // Scene-change speech discipline (Dec 29, 2026): a screen reader
@@ -7074,6 +7168,9 @@ async function initApp({
             els.narrationLive.removeChild(child);
           }
         }
+      }
+      if (spokenNarrationOn) {
+        flushGameVoiceQueue();
       }
       liveSceneSig = sig;
     }
@@ -8303,6 +8400,8 @@ async function initApp({
     'Press S to save your chronicle.',
     'Press M to turn the sound on or off.',
     'On a computer, the Left and Right Arrow keys move between the Monsters, Items, Profile, and Travel tabs at the bottom of the screen. The Up and Down Arrow keys move within the tab you are on, and Enter chooses.',
+    'In battle, press the Right Shift key to hear the health of the enemy, and the Left Shift key to hear the health of the monster fighting for you. In the field, the Left Shift key speaks for the leader of your party.',
+    'Press Tab to let the game speak for itself in its own voice, or to hand the telling back to your screen reader.',
   ];
   if (tamerEls.btnControls) {
     tamerEls.btnControls.addEventListener('click', () => {
@@ -8580,6 +8679,20 @@ async function initApp({
       return;
     }
 
+    // Tab hands the telling between the game and the screen reader
+    // (Nick's ruling, Dec 29, 2026): the game's own spoken narration
+    // on or off. Two places keep Tab's older job instead — the status
+    // popup, whose Tab trap stands above, and any text field, whose
+    // typing guard has already returned. A held Tab fires repeats;
+    // only the first press switches, so the voice never flaps, but
+    // every press is still claimed so focus never wanders off the
+    // game surface mid-play.
+    if (key === 'Tab') {
+      ev.preventDefault();
+      if (!ev.repeat) toggleSpokenNarration();
+      return;
+    }
+
     if (controller.screen === 'title') {
       if (key === '1' && els.btnNewGame) {
         ev.preventDefault();
@@ -8589,6 +8702,41 @@ async function initApp({
         els.btnContinue.click();
       }
       return;
+    }
+
+    // Health on demand (Nick's ruling, Dec 29, 2026): Right Shift
+    // speaks the enemy's health in battle; Left Shift speaks your
+    // own monster's — the one fighting, or the party's leader in the
+    // field. Typing never reaches here (the guard above returned),
+    // and a held Shift speaks only on its first press.
+    if (key === 'Shift' && !ev.repeat) {
+      const snap = controller.getSnapshot();
+      if (ev.code === 'ShiftRight' || ev.location === 2) {
+        ev.preventDefault();
+        if (snap.battle && snap.battle.enemy) {
+          const foe = snap.battle.enemy;
+          narration.emit({
+            type: 'system',
+            text: `${foe.name} has ${foe.hp} of ${foe.maxHp} health.`,
+          });
+        } else {
+          narration.emit({ type: 'system', text: 'There is no enemy before you.' });
+        }
+        render(controller.getSnapshot());
+        return;
+      }
+      if (ev.code === 'ShiftLeft' || ev.location === 1) {
+        ev.preventDefault();
+        const mine = (snap.battle && snap.battle.player) || (snap.party && snap.party[0]) || null;
+        if (mine) {
+          narration.emit({
+            type: 'system',
+            text: `${mine.name} has ${mine.hp} of ${mine.maxHp} health.`,
+          });
+        }
+        render(controller.getSnapshot());
+        return;
+      }
     }
 
     // Play screen shortcuts
@@ -8607,6 +8755,7 @@ async function initApp({
     if (key === 'r' || key === 'R') {
       ev.preventDefault();
       narration.repeatLast();
+      render(controller.getSnapshot());
       return;
     }
 
@@ -8715,6 +8864,7 @@ async function initApp({
     music,
     adapters,
     handleKeyDown,
+    isSpokenNarrationOn: () => spokenNarrationOn,
     storage: safeStorage,
     isSessionOnly: isSessionOnlyStorage(safeStorage),
     destroy: () => {
