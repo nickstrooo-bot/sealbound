@@ -815,6 +815,8 @@ function createBattle(state, enemyTeam, options = {}) {
         state.bestiary.seen[eMon.speciesId] = true;
         state.bestiary.sealed[eMon.speciesId] = true;
 
+        emit('capture_success', `You captured a level ${eMon.level} ${enemySpecies.name}.`);
+
         if (state.party.length < 6) {
           state.party.push(caughtMonster);
           emit(
@@ -831,6 +833,8 @@ function createBattle(state, enemyTeam, options = {}) {
         result = 'sealed';
         return [...turnEvents];
       }
+
+      emit('capture_failed', `You failed to capture the ${enemySpecies.name} — the seal is broken.`);
 
       // Failed seal -> enemy attacks.
       const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: pMon, isWarden, adapter, rng });
@@ -1179,7 +1183,6 @@ __exports.runBattleAsync = runBattleAsync;
 __exports.applyWhiteoutPenalty = applyWhiteoutPenalty;
 
 });
-
 __define("battle/index.js", function (__exports, __require, __dynImport) {
 // Public entry point for Chunk 3: Battle & Sealing.
 
@@ -13362,6 +13365,15 @@ async function initApp({
         sprite: null,
         run: null,
       }));
+      rows.unshift({
+        key: 'items-wallet',
+        badge: '·',
+        label: `Wallet: ${snap.player?.coin || 0} coins`,
+        desc: 'The coin in your purse, for market stalls and healers.',
+        disabled: false,
+        sprite: null,
+        run: null,
+      });
       const draughts = snap.items?.draught || 0;
       const draughtAction = snap.actions.find((a) => a.id === 'road_draught');
       rows.push({
@@ -14749,7 +14761,6 @@ __exports.resolveSafeStorage = resolveSafeStorage;
 __exports.initApp = initApp;
 
 });
-
 __define("ui/game-controller.js", function (__exports, __require, __dynImport) {
 // Headless UI & Scene Controller for SEALBOUND (Chunk 4).
 // Drives Title, Overworld (Hollowbrook / Lodge / Miller's Road / Stonebridge),
@@ -18250,6 +18261,8 @@ const EVENT_TO_CUE = {
   seal_wrap: 'seal_throw',
   seal_set: 'seal_set',
   seal_crack: 'seal_crack',
+  capture_success: 'capture_success',
+  capture_failed: 'capture_failed',
   level_up: 'level_up',
   evolution: 'level_up',
   warden_win: 'warden_win',
@@ -18358,7 +18371,6 @@ class NarrationBus {
 __exports.NarrationBus = NarrationBus;
 
 });
-
 __define("ui/scenes.js", function (__exports, __require, __dynImport) {
 // Place scenes for SEALBOUND — original hand-drawn inline SVG backdrops,
 // one per place in the proof slice, in the same flat storybook style as
@@ -19335,6 +19347,15 @@ const CUE_RECIPES = {
   seal_crack: [
     { freq: 310, endFreq: 150, duration: 0.16, delay: 0, type: 'sawtooth', gain: 0.09 },
     { freq: 140, duration: 0.12, delay: 0.13, type: 'triangle', gain: 0.1 },
+  ],
+  capture_success: [
+    { freq: 659.25, duration: 0.09, delay: 0, type: 'triangle', gain: 0.13 },
+    { freq: 783.99, duration: 0.09, delay: 0.08, type: 'triangle', gain: 0.13 },
+    { freq: 1046.5, duration: 0.14, delay: 0.16, type: 'sine', gain: 0.14 },
+  ],
+  capture_failed: [
+    { freq: 160, duration: 0.11, delay: 0, type: 'sawtooth', gain: 0.08 },
+    { freq: 110, duration: 0.14, delay: 0.11, type: 'sawtooth', gain: 0.08 },
   ],
   level_up: [
     { freq: 523.25, duration: 0.1, delay: 0, type: 'triangle', gain: 0.14 },
@@ -20339,7 +20360,6 @@ __exports.MOVE_SOUNDS = MOVE_SOUNDS;
 __exports.SoundEngine = SoundEngine;
 
 });
-
 __define("ui/sprites.js", function (__exports, __require, __dynImport) {
 // Original 2D sprites for SEALBOUND — hand-drawn inline SVG, one per
 // species that can appear in a battle in the proof slice. Every design is
