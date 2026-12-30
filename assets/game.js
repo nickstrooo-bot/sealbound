@@ -41,7 +41,15 @@ __define("battle/battle.js", function (__exports, __require, __dynImport) {
 // where text is a full spoken sentence in medieval register.
 
 const { getTypeEffectiveness } = __require("battle/typeChart.js");
-const { createEngineAdapter, createWardenTeam, getWardenSpec, OSSIAN_GREY } = __require("battle/sliceData.js");
+const {
+  COURT_OF_FOUR_SPECS,
+  createBoundOneTeam,
+  createEngineAdapter,
+  createWardenTeam,
+  getWardenSpec,
+  OSSIAN_GREY,
+  THE_BOUND_ONE,
+} = __require("battle/sliceData.js");
 const { attemptSeal, getSealConfig, narrateSealAttempt } = __require("battle/seals.js");
 const {
   attemptFlee,
@@ -74,12 +82,14 @@ function ensureStateDefaults(state) {
   if (!state.flags) state.flags = {};
 }
 
-function normalizeEnemyTeam(enemyTeam, isWarden, adapter, rawEngine, wardenId = 'ossian-grey') {
+function normalizeEnemyTeam(enemyTeam, isWarden, adapter, rawEngine, wardenId = 'ossian-grey', isBindingRite = false) {
   let list = [];
   if (Array.isArray(enemyTeam) && enemyTeam.length > 0) {
     list = enemyTeam;
   } else if (enemyTeam && typeof enemyTeam === 'object' && enemyTeam.speciesId) {
     list = [enemyTeam];
+  } else if (isBindingRite) {
+    list = createBoundOneTeam();
   } else if (isWarden) {
     list = createWardenTeam(wardenId, rawEngine);
   }
@@ -91,8 +101,9 @@ function normalizeEnemyTeam(enemyTeam, isWarden, adapter, rawEngine, wardenId = 
       xp: typeof m.xp === 'number' ? m.xp : adapter.getXpForLevel(m.level || 1),
       hp: typeof m.hp === 'number' ? Math.min(maxHp, Math.max(0, m.hp)) : maxHp,
       status: m.status || null,
-      sealTier: m.sealTier || 'clay',
+      sealTier: m.sealTier === null ? null : (m.sealTier || 'clay'),
       ...(Array.isArray(m.moves) ? { moves: m.moves } : {}),
+      ...(m.notInBestiary ? { notInBestiary: true } : {}),
     };
   });
 }
@@ -136,9 +147,12 @@ function createBattle(state, enemyTeam, options = {}) {
   ensureStateDefaults(state);
 
   const adapter = createEngineAdapter(options.engine || null);
-  const isWarden = Boolean(options.isWarden);
-  const canFlee = isWarden ? false : options.canFlee !== false;
-  const canSeal = isWarden ? false : options.canSeal !== false;
+  const isBindingRite = Boolean(options.isBindingRite);
+  const bindingTurnsRequired = Math.max(1, Number(options.bindingTurns) || 5);
+  const skipBestiary = Boolean(options.skipBestiary) || isBindingRite;
+  const isWarden = isBindingRite ? false : Boolean(options.isWarden);
+  const canFlee = isWarden || isBindingRite ? false : options.canFlee !== false;
+  const canSeal = isWarden || isBindingRite ? false : options.canSeal !== false;
   const rng = typeof options.rng === 'function'
     ? options.rng
     : options.rng && typeof options.rng.next === 'function'
@@ -150,18 +164,27 @@ function createBattle(state, enemyTeam, options = {}) {
   const wardenSpec = getWardenSpec(options.wardenId || 'ossian-grey');
   const wardenInfo = {
     id: wardenSpec.id,
+    role: wardenSpec.role || 'warden',
+    title: wardenSpec.title || null,
     name: options.wardenName || wardenSpec.name,
-    crestId: options.wardenRewards?.crestId || wardenSpec.crestId,
-    crestName: options.wardenRewards?.crestName || wardenSpec.crestName,
-    pageId: options.wardenRewards?.pageId || wardenSpec.pageId,
-    pageName: options.wardenRewards?.pageName || wardenSpec.pageName,
+    crestId: options.wardenRewards?.crestId !== undefined ? options.wardenRewards.crestId : wardenSpec.crestId,
+    crestName: options.wardenRewards?.crestName !== undefined ? options.wardenRewards.crestName : wardenSpec.crestName,
+    pageId: options.wardenRewards?.pageId !== undefined ? options.wardenRewards.pageId : wardenSpec.pageId,
+    pageName: options.wardenRewards?.pageName !== undefined ? options.wardenRewards.pageName : wardenSpec.pageName,
     flag: options.wardenRewards?.flag || wardenSpec.flag,
     extraFlag: options.wardenRewards?.extraFlag || wardenSpec.extraFlag || null,
     pronoun: wardenSpec.pronoun || 'his',
     coinReward: options.wardenRewards?.coin ?? wardenSpec.coinReward,
   };
 
-  const enemies = normalizeEnemyTeam(enemyTeam, isWarden, adapter, options.engine || null, wardenInfo.id);
+  const enemies = normalizeEnemyTeam(
+    enemyTeam,
+    isWarden,
+    adapter,
+    options.engine || null,
+    wardenInfo.id,
+    isBindingRite
+  );
   if (enemies.length === 0) {
     throw new Error('Battle requires at least one enemy monster.');
   }
@@ -172,6 +195,7 @@ function createBattle(state, enemyTeam, options = {}) {
   let result = null; // null | 'win' | 'loss' | 'fled' | 'sealed'
   let needsSwap = false;
   let turnNumber = 0;
+  let riteTurnsCompleted = 0;
   let fleeAttempts = 0;
 
   let activePartyIndex = state.party.findIndex((m) => m && m.hp > 0);
@@ -216,19 +240,21 @@ function createBattle(state, enemyTeam, options = {}) {
   function labelOf(mon, isEnemy) {
     const name = nameOf(mon);
     if (!isEnemy) return name;
+    if (isBindingRite || mon.speciesId === THE_BOUND_ONE.id) return 'the Bound One';
     return isWarden ? `${wardenInfo.name}'s ${name}` : `the wild ${name}`;
   }
 
   function subjectLabelOf(mon, isEnemy) {
     const name = nameOf(mon);
     if (!isEnemy) return name;
+    if (isBindingRite || mon.speciesId === THE_BOUND_ONE.id) return 'The Bound One';
     return isWarden ? `${wardenInfo.name}'s ${name}` : `The wild ${name}`;
   }
 
   function markSeen(mon) {
-    if (mon && mon.speciesId) {
-      state.bestiary.seen[mon.speciesId] = true;
-    }
+    if (skipBestiary || isBindingRite) return;
+    if (!mon || !mon.speciesId || mon.notInBestiary || mon.speciesId === THE_BOUND_ONE.id) return;
+    state.bestiary.seen[mon.speciesId] = true;
   }
 
   function ensureSleepCounter(mon) {
@@ -339,9 +365,16 @@ function createBattle(state, enemyTeam, options = {}) {
       }
 
       const maxHp = adapter.getMaxHp(defender);
-      defender.hp = Math.max(0, defender.hp - calc.damage);
+      const hittingBoundOne = isBindingRite && !attackerIsEnemy && defender.speciesId === THE_BOUND_ONE.id;
+      const rawNextHp = Math.max(0, defender.hp - calc.damage);
+      defender.hp = hittingBoundOne ? Math.max(1, rawNextHp) : rawNextHp;
 
-      if (defender.hp <= 0) {
+      if (hittingBoundOne && rawNextHp <= 0) {
+        emit(
+          'damage',
+          `${targetSubject} takes ${calc.damage} damage and staggers backward, yet blade and claw cannot slay what was bound beneath the earth — the binding wards blaze brighter!`
+        );
+      } else if (defender.hp <= 0) {
         emit('damage', `${targetSubject} takes ${calc.damage} damage and collapses!`);
       } else {
         emit(
@@ -423,24 +456,74 @@ function createBattle(state, enemyTeam, options = {}) {
       }
       state.player.coin += wardenInfo.coinReward;
 
-      if (!state.player.badges.crests.includes(wardenInfo.crestId)) {
-        state.player.badges.crests.push(wardenInfo.crestId);
-      }
-      if (!state.player.badges.pages.includes(wardenInfo.pageId)) {
-        state.player.badges.pages.push(wardenInfo.pageId);
-      }
-
-      emit('warden_defeat', `${wardenInfo.name} lowers ${wardenInfo.pronoun} hand in salute. You have won the trial!`);
-      if (firstWin) {
+      if (wardenInfo.role === 'court') {
         emit(
-          'warden_reward',
-          `You claim the ${wardenInfo.crestName}, the ${wardenInfo.pageName}, and ${wardenInfo.coinReward} gold pieces.`
+          'warden_defeat',
+          `${wardenInfo.name} lowers ${wardenInfo.pronoun} hand in salute. You have passed ${wardenInfo.pronoun} trial of the Court!`
         );
-      } else {
         emit(
           'warden_reward',
           `You claim ${wardenInfo.coinReward} gold pieces in victory over ${wardenInfo.name}.`
         );
+
+        const allFourBeaten = Object.values(COURT_OF_FOUR_SPECS).every((spec) =>
+          Boolean(state.flags[spec.flag] || (spec.extraFlag && state.flags[spec.extraFlag]))
+        );
+        if (allFourBeaten) {
+          state.flags.courtOfFourDefeated = true;
+          if (!state.flags.sovereignSealGranted) {
+            state.flags.sovereignSealGranted = true;
+            state.seals.sovereign = Math.max(1, (state.seals.sovereign || 0) + 1);
+            emit(
+              'sovereign_seal',
+              'All four seats of the Court of Four rise together and declare that you have endured their cost-test — proving you can bear the weight of walking past the last wall alone with no army behind you.'
+            );
+            emit(
+              'sovereign_seal',
+              'They place the Sovereign Seal, the King\'s own signet of which there is only one in all the realm, into your open hand.'
+            );
+            emit(
+              'story',
+              'Only High Tamer Godfrey Vane still waits upon Crownspire\'s summit terrace before the royal coach opens the road home to Hollowbrook.'
+            );
+          }
+        }
+      } else if (wardenInfo.role === 'high-tamer') {
+        state.flags.highTamerDefeated = true;
+        state.flags.godfreyVaneDefeated = true;
+        state.flags.crownspireRoadHomeOpen = true;
+        emit(
+          'warden_defeat',
+          `${wardenInfo.name} lowers ${wardenInfo.pronoun} standard in salute. You have bested the High Tamer of the Crown!`
+        );
+        emit(
+          'warden_reward',
+          `You claim ${wardenInfo.coinReward} gold pieces in victory over ${wardenInfo.name}.`
+        );
+        emit(
+          'story',
+          'High Tamer Godfrey Vane bows and orders the royal coach harnessed at the summit gate, opening the direct way home from Crownspire to Hollowbrook so you may carry the Sovereign Seal to the hills behind your village.'
+        );
+      } else {
+        if (wardenInfo.crestId && !state.player.badges.crests.includes(wardenInfo.crestId)) {
+          state.player.badges.crests.push(wardenInfo.crestId);
+        }
+        if (wardenInfo.pageId && !state.player.badges.pages.includes(wardenInfo.pageId)) {
+          state.player.badges.pages.push(wardenInfo.pageId);
+        }
+
+        emit('warden_defeat', `${wardenInfo.name} lowers ${wardenInfo.pronoun} hand in salute. You have won the trial!`);
+        if (firstWin) {
+          emit(
+            'warden_reward',
+            `You claim the ${wardenInfo.crestName}, the ${wardenInfo.pageName}, and ${wardenInfo.coinReward} gold pieces.`
+          );
+        } else {
+          emit(
+            'warden_reward',
+            `You claim ${wardenInfo.coinReward} gold pieces in victory over ${wardenInfo.name}.`
+          );
+        }
       }
     } else {
       const coin = Math.max(4, defeated.level * 3);
@@ -450,6 +533,61 @@ function createBattle(state, enemyTeam, options = {}) {
         `Victory is yours, and you gather ${coin} gold pieces along the road.`
       );
     }
+  }
+
+  function advanceBindingRiteTurn() {
+    if (!isBindingRite || result !== null) return;
+    riteTurnsCompleted += 1;
+
+    // Guarantee The Bound One never enters Bestiary seen or sealed records.
+    if (state.bestiary?.seen) delete state.bestiary.seen[THE_BOUND_ONE.id];
+    if (state.bestiary?.sealed) delete state.bestiary.sealed[THE_BOUND_ONE.id];
+
+    const stageLines = [
+      'The first two torn pages flare with pale script around the hollow, anchoring the eastern ward-stones as the Sovereign Seal warms in your palm (binding rite 1 of 5).',
+      'The third and fourth binding pages ignite in silver ink, wrapping the Bound One\'s shadow in ancient wards while the hillside shudders (binding rite 2 of 5).',
+      'The fifth and sixth binding pages rise on the cold wind, drawing chains of golden script across the stone ring as the Bound One strains against the earth (binding rite 3 of 5).',
+      'The seventh and eighth binding pages lock into an unbroken circle, and the Sovereign Seal blazes like a hearth-fire — hold one turn more to close the rite forever (binding rite 4 of 5).',
+    ];
+
+    if (riteTurnsCompleted < bindingTurnsRequired) {
+      const line =
+        stageLines[riteTurnsCompleted - 1] ||
+        `The ancient wards tighten around the hollow as the binding script burns brighter (binding rite ${riteTurnsCompleted} of ${bindingTurnsRequired}).`;
+      emit('binding_rite', line);
+      return;
+    }
+
+    // Final turn survived -> The Binding Rite completes!
+    result = 'win';
+    state.flags.boundOneBound = true;
+    state.flags.hollowbrookWalled = true;
+    state.flags.hollowbrookCrestGranted = true;
+    state.flags.finalPageWritten = true;
+    // Double-guarantee the Bound One is absent from Bestiary records.
+    if (state.bestiary?.seen) delete state.bestiary.seen[THE_BOUND_ONE.id];
+    if (state.bestiary?.sealed) delete state.bestiary.sealed[THE_BOUND_ONE.id];
+
+    emit(
+      'binding_complete',
+      'All eight torn pages meet in a single blazing ring, and you press the Sovereign Seal against the trembling earth — the King\'s signet flares white and draws the Bound One back down beneath the hills!'
+    );
+    emit(
+      'binding_complete',
+      'The stone circle settles into deep stillness; the Bound One is bound, never caught and never sealed, leaving no page of its own among the creatures of the Bestiary.'
+    );
+    emit(
+      'story',
+      'Kneeling beside the quieted hollow, you open your Bestiary to its blank last leaf and write the final binding page in your own hand so the craft will never be torn away again.'
+    );
+    emit(
+      'story',
+      'Word of the renewed binding rides north to Crownspire, and the Crown grants Hollowbrook its long-denied limestone walls and its own village crest, naming you Warden of Hollowbrook.'
+    );
+    emit(
+      'story',
+      'The quest of the first country is complete, yet the road remains open before you — newly walled Hollowbrook and every town and wild road of the realm stay yours to wander.'
+    );
   }
 
   function handlePlayerFaint() {
@@ -499,11 +637,32 @@ function createBattle(state, enemyTeam, options = {}) {
     const playerMon = activePlayerMon();
     markSeen(enemy);
 
-    if (isWarden) {
+    if (isBindingRite) {
       emit(
         'battle_start',
-        `${wardenInfo.name} bars the way and challenges you for the ${wardenInfo.crestName}!`
+        'Beneath the cracked ward-stones of The Binding Hollow, the earth splits open and the Bound One rises — an ancient dread too vast to kill, older than any walled town!'
       );
+      emit(
+        'binding_rite',
+        `You spread the eight torn pages in a ring and lift the Sovereign Seal; hold your ground through ${bindingTurnsRequired} turns of the binding rite until the King's signet closes the earth again!`
+      );
+    } else if (isWarden) {
+      if (wardenInfo.role === 'court') {
+        emit(
+          'battle_start',
+          `${wardenInfo.name}, ${wardenInfo.title}, steps forward in the Hall of the Court to test whether you can bear the Sovereign Seal's cost!`
+        );
+      } else if (wardenInfo.role === 'high-tamer') {
+        emit(
+          'battle_start',
+          `${wardenInfo.name} steps onto Crownspire's summit terrace to test you as the sitting High Tamer of the Crown!`
+        );
+      } else {
+        emit(
+          'battle_start',
+          `${wardenInfo.name} bars the way and challenges you for the ${wardenInfo.crestName}!`
+        );
+      }
       emit(
         'enemy_send',
         `${wardenInfo.name} looses ${nameOf(enemy)} at level ${enemy.level}!`
@@ -562,9 +721,15 @@ function createBattle(state, enemyTeam, options = {}) {
         turnNumber -= 1;
         emit(
           'flee_blocked',
-          isWarden
-            ? 'You cannot flee from a Warden trial!'
-            : 'There is no way to flee from this fight.'
+          isBindingRite
+            ? 'You cannot flee from The Binding Hollow; Hollowbrook stands behind you and the binding rite must be finished!'
+            : isWarden
+              ? wardenInfo.role === 'court'
+                ? 'You cannot flee from a trial of the Court of Four!'
+                : wardenInfo.role === 'high-tamer'
+                  ? 'You cannot flee from the High Tamer of the Crown!'
+                  : 'You cannot flee from a Warden trial!'
+              : 'There is no way to flee from this fight.'
         );
         return [...turnEvents];
       }
@@ -589,9 +754,15 @@ function createBattle(state, enemyTeam, options = {}) {
         turnNumber -= 1;
         emit(
           'seal_blocked',
-          isWarden
-            ? "You cannot cast a seal at a Warden's bound monster."
-            : 'No seal can take hold here.'
+          isBindingRite
+            ? 'The Bound One cannot be caught or sealed in a disc; hold your ground until the Sovereign Seal closes the binding rite!'
+            : isWarden
+              ? wardenInfo.role === 'court'
+                ? "You cannot cast a seal at a Court member's bound monster."
+                : wardenInfo.role === 'high-tamer'
+                  ? "You cannot cast a seal at the High Tamer's bound monster."
+                  : "You cannot cast a seal at a Warden's bound monster."
+              : 'No seal can take hold here.'
         );
         return [...turnEvents];
       }
@@ -691,9 +862,10 @@ function createBattle(state, enemyTeam, options = {}) {
         `You pour a draught for ${nameOf(pMon)}, restoring ${healed} vigor to ${pMon.hp} of ${maxHp}.`
       );
 
-      const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: pMon, isWarden, adapter, rng });
+      const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: pMon, isWarden: isWarden || isBindingRite, adapter, rng });
       executeMove(eMon, pMon, eMove, true);
       if (pMon.hp <= 0) handlePlayerFaint();
+      if (isBindingRite && result === null) advanceBindingRiteTurn();
       return [...turnEvents];
     }
 
@@ -719,9 +891,10 @@ function createBattle(state, enemyTeam, options = {}) {
         `You apply an Apothecary Salve to ${nameOf(pMon)}, clearing its ${cured} at once.`
       );
 
-      const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: pMon, isWarden, adapter, rng });
+      const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: pMon, isWarden: isWarden || isBindingRite, adapter, rng });
       executeMove(eMon, pMon, eMove, true);
       if (pMon.hp <= 0) handlePlayerFaint();
+      if (isBindingRite && result === null) advanceBindingRiteTurn();
       return [...turnEvents];
     }
 
@@ -747,15 +920,16 @@ function createBattle(state, enemyTeam, options = {}) {
         `You recall ${oldName} to its seal and loose ${nameOf(nextMon)} at level ${nextMon.level}!`
       );
 
-      const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: nextMon, isWarden, adapter, rng });
+      const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: nextMon, isWarden: isWarden || isBindingRite, adapter, rng });
       executeMove(eMon, nextMon, eMove, true);
       if (nextMon.hp <= 0) handlePlayerFaint();
+      if (isBindingRite && result === null) advanceBindingRiteTurn();
       return [...turnEvents];
     }
 
     // 5. Fight
     const pMove = resolvePlayerMove(act.moveId ?? act.moveIndex ?? 0);
-    const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: pMon, isWarden, adapter, rng });
+    const eMove = chooseEnemyMove({ enemyMon: eMon, playerMon: pMon, isWarden: isWarden || isBindingRite, adapter, rng });
     const first = determineTurnOrder({
       playerMon: pMon,
       playerMove: pMove,
@@ -779,12 +953,18 @@ function createBattle(state, enemyTeam, options = {}) {
       executeMove(eMon, pMon, eMove, true);
       if (pMon.hp <= 0) {
         handlePlayerFaint();
+        if (isBindingRite && result === null) advanceBindingRiteTurn();
         return [...turnEvents];
       }
       executeMove(pMon, eMon, pMove, false);
       if (eMon.hp <= 0) {
         handleEnemyFaint();
+        return [...turnEvents];
       }
+    }
+
+    if (isBindingRite && result === null) {
+      advanceBindingRiteTurn();
     }
 
     return [...turnEvents];
@@ -796,6 +976,10 @@ function createBattle(state, enemyTeam, options = {}) {
     return {
       turn: turnNumber,
       isWarden,
+      isBindingRite,
+      riteTurnsCompleted,
+      bindingTurnsRequired: isBindingRite ? bindingTurnsRequired : 0,
+      wardenRole: isWarden ? wardenInfo.role : null,
       wardenName: isWarden ? wardenInfo.name : null,
       canFlee,
       canSeal,
@@ -966,6 +1150,12 @@ function applyWhiteoutPenalty(state, safeLocation = 'hollowbrook', options = {})
     stonebridge: 'Stonebridge',
     marshgate: 'Marshgate',
     thornbury: 'Thornbury',
+    gullhaven: 'Gullhaven',
+    ironholt: 'Ironholt',
+    barrowgate: 'Barrowgate',
+    frostmere: 'Frostmere',
+    kingsreach: 'Kingsreach',
+    crownspire: 'Crownspire',
   };
   const placeLabel = options.safeLocationName || TOWN_NAMES[safeLocation] || 'Hollowbrook';
 
@@ -993,46 +1183,71 @@ __exports.applyWhiteoutPenalty = applyWhiteoutPenalty;
 __define("battle/index.js", function (__exports, __require, __dynImport) {
 // Public entry point for Chunk 3: Battle & Sealing.
 
-const __re100 = __require("battle/battle.js");
-__exports.runBattle = __re100.runBattle;
-__exports.runBattleAsync = __re100.runBattleAsync;
-__exports.createBattle = __re100.createBattle;
-__exports.applyWhiteoutPenalty = __re100.applyWhiteoutPenalty;
+const __re200 = __require("battle/battle.js");
+__exports.runBattle = __re200.runBattle;
+__exports.runBattleAsync = __re200.runBattleAsync;
+__exports.createBattle = __re200.createBattle;
+__exports.applyWhiteoutPenalty = __re200.applyWhiteoutPenalty;
 
-const __re101 = __require("battle/seals.js");
-__exports.SEAL_TIERS = __re101.SEAL_TIERS;
-__exports.getSealConfig = __re101.getSealConfig;
-__exports.attemptSeal = __re101.attemptSeal;
-__exports.computeCatchProbability = __re101.computeCatchProbability;
-__exports.narrateSealAttempt = __re101.narrateSealAttempt;
+const __re201 = __require("battle/seals.js");
+__exports.SEAL_TIERS = __re201.SEAL_TIERS;
+__exports.getSealConfig = __re201.getSealConfig;
+__exports.attemptSeal = __re201.attemptSeal;
+__exports.computeCatchProbability = __re201.computeCatchProbability;
+__exports.narrateSealAttempt = __re201.narrateSealAttempt;
 
-const __re102 = __require("battle/typeChart.js");
-__exports.TYPE_CHART = __re102.TYPE_CHART;
-__exports.SPECIAL_TYPES = __re102.SPECIAL_TYPES;
-__exports.isSpecialType = __re102.isSpecialType;
-__exports.getTypeEffectiveness = __re102.getTypeEffectiveness;
+const __re202 = __require("battle/typeChart.js");
+__exports.TYPE_CHART = __re202.TYPE_CHART;
+__exports.SPECIAL_TYPES = __re202.SPECIAL_TYPES;
+__exports.isSpecialType = __re202.isSpecialType;
+__exports.getTypeEffectiveness = __re202.getTypeEffectiveness;
 
-const __re103 = __require("battle/sliceData.js");
-__exports.MOVES = __re103.MOVES;
-__exports.SLICE_SPECIES = __re103.SLICE_SPECIES;
-__exports.OSSIAN_GREY = __re103.OSSIAN_GREY;
-__exports.MAUDLIN_PYKE = __re103.MAUDLIN_PYKE;
-__exports.CASSIAN_VOLE = __re103.CASSIAN_VOLE;
-__exports.WARDEN_SPECS = __re103.WARDEN_SPECS;
-__exports.getWardenSpec = __re103.getWardenSpec;
-__exports.createWardenTeam = __re103.createWardenTeam;
-__exports.createPykeTeam = __re103.createPykeTeam;
-__exports.createVoleTeam = __re103.createVoleTeam;
-__exports.createEngineAdapter = __re103.createEngineAdapter;
-__exports.calcStatsFromSpecies = __re103.calcStatsFromSpecies;
-__exports.xpForLevel = __re103.xpForLevel;
+const __re203 = __require("battle/sliceData.js");
+__exports.MOVES = __re203.MOVES;
+__exports.SLICE_SPECIES = __re203.SLICE_SPECIES;
+__exports.OSSIAN_GREY = __re203.OSSIAN_GREY;
+__exports.MAUDLIN_PYKE = __re203.MAUDLIN_PYKE;
+__exports.CASSIAN_VOLE = __re203.CASSIAN_VOLE;
+__exports.SEVERIN_QUILL = __re203.SEVERIN_QUILL;
+__exports.TAM_ALDERCROFT = __re203.TAM_ALDERCROFT;
+__exports.YSOLT_MARROW = __re203.YSOLT_MARROW;
+__exports.ODILE_BRANDT = __re203.ODILE_BRANDT;
+__exports.RUPRECHT_HALLOW = __re203.RUPRECHT_HALLOW;
+__exports.BERENGAR_ASH = __re203.BERENGAR_ASH;
+__exports.ISOLDE_IRONHAND = __re203.ISOLDE_IRONHAND;
+__exports.CORVUS_HALE = __re203.CORVUS_HALE;
+__exports.VESPERA_THORNE = __re203.VESPERA_THORNE;
+__exports.HIGH_TAMER_GODFREY_VANE = __re203.HIGH_TAMER_GODFREY_VANE;
+__exports.COURT_OF_FOUR_ORDER = __re203.COURT_OF_FOUR_ORDER;
+__exports.COURT_OF_FOUR_SPECS = __re203.COURT_OF_FOUR_SPECS;
+__exports.THE_BOUND_ONE = __re203.THE_BOUND_ONE;
+__exports.WARDEN_SPECS = __re203.WARDEN_SPECS;
+__exports.getWardenSpec = __re203.getWardenSpec;
+__exports.createWardenTeam = __re203.createWardenTeam;
+__exports.createPykeTeam = __re203.createPykeTeam;
+__exports.createVoleTeam = __re203.createVoleTeam;
+__exports.createQuillTeam = __re203.createQuillTeam;
+__exports.createAldercroftTeam = __re203.createAldercroftTeam;
+__exports.createMarrowTeam = __re203.createMarrowTeam;
+__exports.createBrandtTeam = __re203.createBrandtTeam;
+__exports.createHallowTeam = __re203.createHallowTeam;
+__exports.createCourtTeam = __re203.createCourtTeam;
+__exports.createBerengarTeam = __re203.createBerengarTeam;
+__exports.createIsoldeTeam = __re203.createIsoldeTeam;
+__exports.createCorvusTeam = __re203.createCorvusTeam;
+__exports.createVesperaTeam = __re203.createVesperaTeam;
+__exports.createHighTamerTeam = __re203.createHighTamerTeam;
+__exports.createBoundOneTeam = __re203.createBoundOneTeam;
+__exports.createEngineAdapter = __re203.createEngineAdapter;
+__exports.calcStatsFromSpecies = __re203.calcStatsFromSpecies;
+__exports.xpForLevel = __re203.xpForLevel;
 
-const __re104 = __require("battle/mechanics.js");
-__exports.createRng = __re104.createRng;
-__exports.calculateDamage = __re104.calculateDamage;
-__exports.determineTurnOrder = __re104.determineTurnOrder;
-__exports.attemptFlee = __re104.attemptFlee;
-__exports.calculateXpAward = __re104.calculateXpAward;
+const __re204 = __require("battle/mechanics.js");
+__exports.createRng = __re204.createRng;
+__exports.calculateDamage = __re204.calculateDamage;
+__exports.determineTurnOrder = __re204.determineTurnOrder;
+__exports.attemptFlee = __re204.attemptFlee;
+__exports.calculateXpAward = __re204.calculateXpAward;
 
 });
 
@@ -1925,6 +2140,388 @@ const MOVES = Object.freeze({
     effectChance: 100,
     priority: 0,
   }),
+
+  // Full first-country roster moves (Ice, Dragon, signature & learnset mirrors)
+  "drake-breath": Object.freeze({
+    id: 'drake-breath',
+    name: 'Drake Breath',
+    type: 'Dragon',
+    power: 40,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "shoulder-bash": Object.freeze({
+    id: 'shoulder-bash',
+    name: 'Shoulder Bash',
+    type: 'Normal',
+    power: 35,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "wyrm-glare": Object.freeze({
+    id: 'wyrm-glare',
+    name: 'Wyrm Glare',
+    type: 'Dragon',
+    power: 0,
+    accuracy: 85,
+    effect: 'paralysis',
+    effectChance: 100,
+    priority: 0,
+  }),
+  "savage-howl": Object.freeze({
+    id: 'savage-howl',
+    name: 'Savage Howl',
+    type: 'Normal',
+    power: 0,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "wyrm-flame": Object.freeze({
+    id: 'wyrm-flame',
+    name: 'Wyrm Flame',
+    type: 'Dragon',
+    power: 65,
+    accuracy: 95,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "feral-maul": Object.freeze({
+    id: 'feral-maul',
+    name: 'Feral Maul',
+    type: 'Normal',
+    power: 65,
+    accuracy: 95,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "ancient-fire": Object.freeze({
+    id: 'ancient-fire',
+    name: 'Ancient Fire',
+    type: 'Dragon',
+    power: 95,
+    accuracy: 90,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "war-charge": Object.freeze({
+    id: 'war-charge',
+    name: 'War Charge',
+    type: 'Normal',
+    power: 85,
+    accuracy: 90,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "forge-blaze": Object.freeze({
+    id: 'forge-blaze',
+    name: 'Forge Blaze',
+    type: 'Fire',
+    power: 95,
+    accuracy: 90,
+    effect: 'burn',
+    effectChance: 15,
+    priority: 0,
+  }),
+  "cinder-jet": Object.freeze({
+    id: 'cinder-jet',
+    name: 'Cinder Jet',
+    type: 'Fire',
+    power: 65,
+    accuracy: 95,
+    effect: 'burn',
+    effectChance: 10,
+    priority: 0,
+  }),
+  "winter-wrath": Object.freeze({
+    id: 'winter-wrath',
+    name: 'Winter Wrath',
+    type: 'Ice',
+    power: 95,
+    accuracy: 90,
+    effect: 'freeze',
+    effectChance: 15,
+    priority: 0,
+  }),
+  "hoarfrost-gale": Object.freeze({
+    id: 'hoarfrost-gale',
+    name: 'Hoarfrost Gale',
+    type: 'Ice',
+    power: 65,
+    accuracy: 95,
+    effect: 'freeze',
+    effectChance: 10,
+    priority: 0,
+  }),
+  "black-rime": Object.freeze({
+    id: 'black-rime',
+    name: 'Black Rime',
+    type: 'Ice',
+    power: 0,
+    accuracy: 75,
+    effect: 'freeze',
+    effectChance: 100,
+    priority: 0,
+  }),
+  "soul-toll": Object.freeze({
+    id: 'soul-toll',
+    name: 'Soul Toll',
+    type: 'Ghost',
+    power: 90,
+    accuracy: 90,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "dread-wail": Object.freeze({
+    id: 'dread-wail',
+    name: 'Dread Wail',
+    type: 'Ghost',
+    power: 65,
+    accuracy: 95,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "dread-gaze": Object.freeze({
+    id: 'dread-gaze',
+    name: 'Dread Gaze',
+    type: 'Ghost',
+    power: 0,
+    accuracy: 80,
+    effect: 'paralysis',
+    effectChance: 100,
+    priority: 0,
+  }),
+  "talon-rake": Object.freeze({
+    id: 'talon-rake',
+    name: 'Talon Rake',
+    type: 'Flying',
+    power: 40,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "shrill-screech": Object.freeze({
+    id: 'shrill-screech',
+    name: 'Shrill Screech',
+    type: 'Flying',
+    power: 0,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "gale-dive": Object.freeze({
+    id: 'gale-dive',
+    name: 'Gale Dive',
+    type: 'Flying',
+    power: 65,
+    accuracy: 95,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "tempest-swoop": Object.freeze({
+    id: 'tempest-swoop',
+    name: 'Tempest Swoop',
+    type: 'Flying',
+    power: 90,
+    accuracy: 90,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "mire-clod": Object.freeze({
+    id: 'mire-clod',
+    name: 'Mire Clod',
+    type: 'Ground',
+    power: 40,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "bristle-guard": Object.freeze({
+    id: 'bristle-guard',
+    name: 'Bristle Guard',
+    type: 'Normal',
+    power: 0,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "earth-rend": Object.freeze({
+    id: 'earth-rend',
+    name: 'Earth Rend',
+    type: 'Ground',
+    power: 95,
+    accuracy: 90,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "ink-sneeze": Object.freeze({
+    id: 'ink-sneeze',
+    name: 'Ink Sneeze',
+    type: 'Water',
+    power: 0,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "river-mist": Object.freeze({
+    id: 'river-mist',
+    name: 'River Mist',
+    type: 'Water',
+    power: 0,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "abyssal-tide": Object.freeze({
+    id: 'abyssal-tide',
+    name: 'Abyssal Tide',
+    type: 'Water',
+    power: 95,
+    accuracy: 90,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "chill-surge": Object.freeze({
+    id: 'chill-surge',
+    name: 'Chill Surge',
+    type: 'Water',
+    power: 65,
+    accuracy: 95,
+    effect: 'freeze',
+    effectChance: 15,
+    priority: 0,
+  }),
+  "lid-snap": Object.freeze({
+    id: 'lid-snap',
+    name: 'Lid Snap',
+    type: 'Normal',
+    power: 30,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "hearth-spark": Object.freeze({
+    id: 'hearth-spark',
+    name: 'Hearth Spark',
+    type: 'Fire',
+    power: 40,
+    accuracy: 100,
+    effect: 'burn',
+    effectChance: 10,
+    priority: 0,
+  }),
+  "war-stance": Object.freeze({
+    id: 'war-stance',
+    name: 'War Stance',
+    type: 'Fighting',
+    power: 0,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "venom-nip": Object.freeze({
+    id: 'venom-nip',
+    name: 'Venom Nip',
+    type: 'Poison',
+    power: 35,
+    accuracy: 100,
+    effect: 'poison',
+    effectChance: 20,
+    priority: 0,
+  }),
+  "miasma-cloud": Object.freeze({
+    id: 'miasma-cloud',
+    name: 'Miasma Cloud',
+    type: 'Poison',
+    power: 0,
+    accuracy: 85,
+    effect: 'poison',
+    effectChance: 100,
+    priority: 0,
+  }),
+  "plague-bite": Object.freeze({
+    id: 'plague-bite',
+    name: 'Plague Bite',
+    type: 'Poison',
+    power: 90,
+    accuracy: 90,
+    effect: 'poison',
+    effectChance: 30,
+    priority: 0,
+  }),
+  "blight-fang": Object.freeze({
+    id: 'blight-fang',
+    name: 'Blight Fang',
+    type: 'Poison',
+    power: 65,
+    accuracy: 95,
+    effect: 'poison',
+    effectChance: 20,
+    priority: 0,
+  }),
+  "bowl-flop": Object.freeze({
+    id: 'bowl-flop',
+    name: 'Bowl Flop',
+    type: 'Normal',
+    power: 0,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "belly-slam": Object.freeze({
+    id: 'belly-slam',
+    name: 'Belly Slam',
+    type: 'Normal',
+    power: 85,
+    accuracy: 95,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
+  "frost-shard": Object.freeze({
+    id: 'frost-shard',
+    name: 'Frost Shard',
+    type: 'Ice',
+    power: 40,
+    accuracy: 100,
+    effect: 'freeze',
+    effectChance: 10,
+    priority: 0,
+  }),
+  "sleet-veil": Object.freeze({
+    id: 'sleet-veil',
+    name: 'Sleet Veil',
+    type: 'Ice',
+    power: 0,
+    accuracy: 100,
+    effect: null,
+    effectChance: 0,
+    priority: 0,
+  }),
 });
 
 const SLICE_SPECIES = Object.freeze({
@@ -2639,6 +3236,635 @@ const SLICE_SPECIES = Object.freeze({
     evolveLevel: null,
     moves: ['miasma-breath', 'mill-surge', 'blight-nip', 'brook-jet'],
   }),
+
+  // Full first-country roster expansion (Z4-Z12 + Wardens 4-8, Court of Four, High Tamer)
+  wyrmling: Object.freeze({
+    id: 'wyrmling',
+    name: 'Wyrmling',
+    types: ['Dragon'],
+    baseStats: { hp: 52, atk: 64, def: 52, spd: 58, spc: 64 },
+    catchRate: 75,
+    baseXp: 76,
+    evolvesTo: 'drake',
+    evolveLevel: 15,
+    moves: ['drake-breath', 'shoulder-bash', 'wyrm-glare', 'savage-howl'],
+  }),
+  drake: Object.freeze({
+    id: 'drake',
+    name: 'Drake',
+    types: ['Dragon'],
+    baseStats: { hp: 74, atk: 86, def: 74, spd: 78, spc: 86 },
+    catchRate: 45,
+    baseXp: 164,
+    evolvesTo: 'dragon',
+    evolveLevel: 45,
+    moves: ['wyrm-flame', 'drake-breath', 'wyrm-glare', 'feral-maul'],
+  }),
+  dragon: Object.freeze({
+    id: 'dragon',
+    name: 'Dragon',
+    types: ['Dragon'],
+    baseStats: { hp: 104, atk: 116, def: 96, spd: 92, spc: 112 },
+    catchRate: 25,
+    baseXp: 234,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['ancient-fire', 'wyrm-flame', 'wyrm-glare', 'war-charge'],
+  }),
+  hellhound: Object.freeze({
+    id: 'hellhound',
+    name: 'Hellhound',
+    types: ['Fire'],
+    baseStats: { hp: 76, atk: 92, def: 70, spd: 96, spc: 82 },
+    catchRate: 65,
+    baseXp: 178,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['forge-blaze', 'cinder-jet', 'ash-cloud', 'war-charge'],
+  }),
+  yeti: Object.freeze({
+    id: 'yeti',
+    name: 'Yeti',
+    types: ['Ice'],
+    baseStats: { hp: 96, atk: 102, def: 84, spd: 72, spc: 80 },
+    catchRate: 55,
+    baseXp: 186,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['winter-wrath', 'hoarfrost-gale', 'black-rime', 'war-charge'],
+  }),
+  banshee: Object.freeze({
+    id: 'banshee',
+    name: 'Banshee',
+    types: ['Ghost'],
+    baseStats: { hp: 72, atk: 64, def: 66, spd: 100, spc: 108 },
+    catchRate: 55,
+    baseXp: 184,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['soul-toll', 'dread-wail', 'dread-gaze', 'war-charge'],
+  }),
+  wendigo: Object.freeze({
+    id: 'wendigo',
+    name: 'Wendigo',
+    types: ['Ice', 'Ghost'],
+    baseStats: { hp: 92, atk: 106, def: 78, spd: 94, spc: 92 },
+    catchRate: 45,
+    baseXp: 204,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['winter-wrath', 'soul-toll', 'black-rime', 'dread-wail'],
+  }),
+  "fledgling-vampire": Object.freeze({
+    id: 'fledgling-vampire',
+    name: 'Fledgling Vampire',
+    types: ['Ghost', 'Flying'],
+    baseStats: { hp: 48, atk: 56, def: 44, spd: 58, spc: 48 },
+    catchRate: 170,
+    baseXp: 66,
+    evolvesTo: 'vampire',
+    evolveLevel: 15,
+    moves: ['grave-chill', 'talon-rake', 'dread-gaze', 'shrill-screech'],
+  }),
+  vampire: Object.freeze({
+    id: 'vampire',
+    name: 'Vampire',
+    types: ['Ghost', 'Flying'],
+    baseStats: { hp: 74, atk: 84, def: 68, spd: 78, spc: 72 },
+    catchRate: 80,
+    baseXp: 154,
+    evolvesTo: 'master-vampire',
+    evolveLevel: 45,
+    moves: ['dread-wail', 'gale-dive', 'dread-gaze', 'shrill-screech'],
+  }),
+  "master-vampire": Object.freeze({
+    id: 'master-vampire',
+    name: 'Master Vampire',
+    types: ['Ghost', 'Flying'],
+    baseStats: { hp: 96, atk: 108, def: 84, spd: 102, spc: 94 },
+    catchRate: 40,
+    baseXp: 218,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['soul-toll', 'tempest-swoop', 'dread-gaze', 'gale-dive'],
+  }),
+  gravegnaw: Object.freeze({
+    id: 'gravegnaw',
+    name: 'Gravegnaw',
+    types: ['Ghost', 'Ground'],
+    baseStats: { hp: 50, atk: 62, def: 50, spd: 52, spc: 38 },
+    catchRate: 175,
+    baseXp: 64,
+    evolvesTo: 'ghoul',
+    evolveLevel: 15,
+    moves: ['grave-chill', 'mire-clod', 'dread-gaze', 'bristle-guard'],
+  }),
+  ghoul: Object.freeze({
+    id: 'ghoul',
+    name: 'Ghoul',
+    types: ['Ghost', 'Ground'],
+    baseStats: { hp: 74, atk: 88, def: 72, spd: 72, spc: 58 },
+    catchRate: 85,
+    baseXp: 150,
+    evolvesTo: 'elder-ghoul',
+    evolveLevel: 45,
+    moves: ['dread-wail', 'tusk-furrow', 'dread-gaze', 'bristle-guard'],
+  }),
+  "elder-ghoul": Object.freeze({
+    id: 'elder-ghoul',
+    name: 'Elder Ghoul',
+    types: ['Ghost', 'Ground'],
+    baseStats: { hp: 98, atk: 112, def: 92, spd: 86, spc: 84 },
+    catchRate: 40,
+    baseXp: 218,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['soul-toll', 'earth-rend', 'dread-gaze', 'tusk-furrow'],
+  }),
+  bonepicker: Object.freeze({
+    id: 'bonepicker',
+    name: 'Bonepicker',
+    types: ['Ghost', 'Psychic'],
+    baseStats: { hp: 34, atk: 36, def: 34, spd: 54, spc: 56 },
+    catchRate: 210,
+    baseXp: 54,
+    evolvesTo: 'necromancer',
+    evolveLevel: 15,
+    moves: ['grave-chill', 'glamour-spark', 'dread-gaze', 'witch-trance'],
+  }),
+  necromancer: Object.freeze({
+    id: 'necromancer',
+    name: 'Necromancer',
+    types: ['Ghost', 'Psychic'],
+    baseStats: { hp: 60, atk: 54, def: 58, spd: 74, spc: 94 },
+    catchRate: 85,
+    baseXp: 152,
+    evolvesTo: 'lich',
+    evolveLevel: 45,
+    moves: ['dread-wail', 'hex-pulse', 'dread-gaze', 'witch-trance'],
+  }),
+  lich: Object.freeze({
+    id: 'lich',
+    name: 'Lich',
+    types: ['Ghost', 'Psychic'],
+    baseStats: { hp: 88, atk: 70, def: 86, spd: 90, spc: 124 },
+    catchRate: 35,
+    baseXp: 224,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['soul-toll', 'mind-rend', 'dread-gaze', 'hex-pulse'],
+  }),
+  revenant: Object.freeze({
+    id: 'revenant',
+    name: 'Revenant',
+    types: ['Ghost'],
+    baseStats: { hp: 92, atk: 96, def: 86, spd: 72, spc: 80 },
+    catchRate: 60,
+    baseXp: 184,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['soul-toll', 'dread-wail', 'dread-gaze', 'war-charge'],
+  }),
+  driblet: Object.freeze({
+    id: 'driblet',
+    name: 'Driblet',
+    types: ['Water'],
+    baseStats: { hp: 26, atk: 16, def: 32, spd: 46, spc: 24 },
+    catchRate: 255,
+    baseXp: 22,
+    evolvesTo: 'kraken',
+    evolveLevel: 15,
+    moves: ['ink-sneeze', 'river-mist', 'bristle-guard', 'brook-jet'],
+  }),
+  kraken: Object.freeze({
+    id: 'kraken',
+    name: 'Kraken',
+    types: ['Water'],
+    baseStats: { hp: 102, atk: 110, def: 90, spd: 76, spc: 104 },
+    catchRate: 35,
+    baseXp: 218,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['abyssal-tide', 'chill-surge', 'river-mist', 'war-charge'],
+  }),
+  latchling: Object.freeze({
+    id: 'latchling',
+    name: 'Latchling',
+    types: ['Normal'],
+    baseStats: { hp: 42, atk: 30, def: 58, spd: 18, spc: 26 },
+    catchRate: 200,
+    baseXp: 46,
+    evolvesTo: 'mimic',
+    evolveLevel: 15,
+    moves: ['lid-snap', 'bristle-guard', 'savage-howl', 'shoulder-bash'],
+  }),
+  mimic: Object.freeze({
+    id: 'mimic',
+    name: 'Mimic',
+    types: ['Normal'],
+    baseStats: { hp: 72, atk: 84, def: 82, spd: 54, spc: 58 },
+    catchRate: 90,
+    baseXp: 148,
+    evolvesTo: 'the-hoard',
+    evolveLevel: 45,
+    moves: ['feral-maul', 'shoulder-bash', 'savage-howl', 'swift-lunge'],
+  }),
+  "the-hoard": Object.freeze({
+    id: 'the-hoard',
+    name: 'The Hoard',
+    types: ['Normal'],
+    baseStats: { hp: 110, atk: 108, def: 112, spd: 62, spc: 82 },
+    catchRate: 35,
+    baseXp: 220,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['war-charge', 'feral-maul', 'savage-howl', 'swift-lunge'],
+  }),
+  "wolf-pup": Object.freeze({
+    id: 'wolf-pup',
+    name: 'Wolf Pup',
+    types: ['Fire'],
+    baseStats: { hp: 48, atk: 58, def: 44, spd: 64, spc: 50 },
+    catchRate: 150,
+    baseXp: 68,
+    evolvesTo: 'wolf',
+    evolveLevel: 15,
+    moves: ['hearth-spark', 'shoulder-bash', 'ash-cloud', 'savage-howl'],
+  }),
+  wolf: Object.freeze({
+    id: 'wolf',
+    name: 'Wolf',
+    types: ['Fire'],
+    baseStats: { hp: 70, atk: 84, def: 66, spd: 86, spc: 72 },
+    catchRate: 75,
+    baseXp: 152,
+    evolvesTo: 'marchosias',
+    evolveLevel: 45,
+    moves: ['cinder-jet', 'hearth-spark', 'ash-cloud', 'feral-maul'],
+  }),
+  marchosias: Object.freeze({
+    id: 'marchosias',
+    name: 'Marchosias',
+    types: ['Fire', 'Flying'],
+    baseStats: { hp: 92, atk: 108, def: 84, spd: 102, spc: 98 },
+    catchRate: 35,
+    baseXp: 222,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['forge-blaze', 'tempest-swoop', 'ash-cloud', 'gale-dive'],
+  }),
+  flutterbook: Object.freeze({
+    id: 'flutterbook',
+    name: 'Flutterbook',
+    types: ['Psychic', 'Ghost'],
+    baseStats: { hp: 40, atk: 34, def: 42, spd: 66, spc: 68 },
+    catchRate: 175,
+    baseXp: 64,
+    evolvesTo: 'grimoire',
+    evolveLevel: 15,
+    moves: ['glamour-spark', 'grave-chill', 'witch-trance', 'dread-gaze'],
+  }),
+  grimoire: Object.freeze({
+    id: 'grimoire',
+    name: 'Grimoire',
+    types: ['Psychic', 'Ghost'],
+    baseStats: { hp: 62, atk: 48, def: 68, spd: 76, spc: 94 },
+    catchRate: 85,
+    baseXp: 152,
+    evolvesTo: 'the-book-of-names',
+    evolveLevel: 45,
+    moves: ['hex-pulse', 'dread-wail', 'witch-trance', 'dread-gaze'],
+  }),
+  "the-book-of-names": Object.freeze({
+    id: 'the-book-of-names',
+    name: 'The Book of Names',
+    types: ['Psychic', 'Ghost'],
+    baseStats: { hp: 86, atk: 64, def: 90, spd: 94, spc: 122 },
+    catchRate: 40,
+    baseXp: 220,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['mind-rend', 'soul-toll', 'witch-trance', 'dread-wail'],
+  }),
+  nail: Object.freeze({
+    id: 'nail',
+    name: 'Nail',
+    types: ['Fighting'],
+    baseStats: { hp: 42, atk: 66, def: 54, spd: 58, spc: 34 },
+    catchRate: 180,
+    baseXp: 64,
+    evolvesTo: 'warbrand',
+    evolveLevel: 15,
+    moves: ['knuckle-blow', 'shoulder-bash', 'war-stance', 'bristle-guard'],
+  }),
+  warbrand: Object.freeze({
+    id: 'warbrand',
+    name: 'Warbrand',
+    types: ['Fighting'],
+    baseStats: { hp: 64, atk: 92, def: 74, spd: 78, spc: 50 },
+    catchRate: 85,
+    baseXp: 152,
+    evolvesTo: 'the-kings-answer',
+    evolveLevel: 45,
+    moves: ['iron-grapple', 'knuckle-blow', 'war-stance', 'feral-maul'],
+  }),
+  "the-kings-answer": Object.freeze({
+    id: 'the-kings-answer',
+    name: 'The King\'s Answer',
+    types: ['Fighting'],
+    baseStats: { hp: 88, atk: 120, def: 96, spd: 102, spc: 74 },
+    catchRate: 40,
+    baseXp: 222,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+  }),
+  knocker: Object.freeze({
+    id: 'knocker',
+    name: 'Knocker',
+    types: ['Ground', 'Poison'],
+    baseStats: { hp: 46, atk: 58, def: 52, spd: 54, spc: 44 },
+    catchRate: 190,
+    baseXp: 64,
+    evolvesTo: 'kobold',
+    evolveLevel: 15,
+    moves: ['mire-clod', 'venom-nip', 'bristle-guard', 'miasma-cloud'],
+  }),
+  kobold: Object.freeze({
+    id: 'kobold',
+    name: 'Kobold',
+    types: ['Ground', 'Poison'],
+    baseStats: { hp: 80, atk: 96, def: 86, spd: 78, spc: 76 },
+    catchRate: 65,
+    baseXp: 180,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['earth-rend', 'plague-bite', 'bristle-guard', 'blight-fang'],
+  }),
+  goldfish: Object.freeze({
+    id: 'goldfish',
+    name: 'Goldfish',
+    types: ['Water'],
+    baseStats: { hp: 24, atk: 18, def: 28, spd: 54, spc: 22 },
+    catchRate: 255,
+    baseXp: 22,
+    evolvesTo: 'fatfish',
+    evolveLevel: 15,
+    moves: ['bowl-flop', 'river-mist', 'bristle-guard', 'brook-jet'],
+  }),
+  fatfish: Object.freeze({
+    id: 'fatfish',
+    name: 'Fatfish',
+    types: ['Water'],
+    baseStats: { hp: 86, atk: 74, def: 68, spd: 42, spc: 58 },
+    catchRate: 120,
+    baseXp: 132,
+    evolvesTo: 'the-golden-fish',
+    evolveLevel: 45,
+    moves: ['belly-slam', 'chill-surge', 'river-mist', 'brook-jet'],
+  }),
+  "the-golden-fish": Object.freeze({
+    id: 'the-golden-fish',
+    name: 'The Golden Fish',
+    types: ['Water'],
+    baseStats: { hp: 108, atk: 104, def: 106, spd: 62, spc: 96 },
+    catchRate: 35,
+    baseXp: 216,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['belly-slam', 'abyssal-tide', 'chill-surge', 'river-mist'],
+  }),
+  "yuki-onna": Object.freeze({
+    id: 'yuki-onna',
+    name: 'Yuki-onna',
+    types: ['Ice', 'Ghost'],
+    baseStats: { hp: 80, atk: 68, def: 72, spd: 98, spc: 112 },
+    catchRate: 50,
+    baseXp: 192,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['winter-wrath', 'soul-toll', 'black-rime', 'dread-wail'],
+  }),
+  selkie: Object.freeze({
+    id: 'selkie',
+    name: 'Selkie',
+    types: ['Water'],
+    baseStats: { hp: 86, atk: 74, def: 78, spd: 86, spc: 96 },
+    catchRate: 65,
+    baseXp: 178,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['abyssal-tide', 'chill-surge', 'river-mist', 'war-charge'],
+  }),
+  chimera: Object.freeze({
+    id: 'chimera',
+    name: 'Chimera',
+    types: ['Fire', 'Poison'],
+    baseStats: { hp: 90, atk: 104, def: 82, spd: 92, spc: 100 },
+    catchRate: 45,
+    baseXp: 206,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['forge-blaze', 'plague-bite', 'ash-cloud', 'blight-fang'],
+  }),
+  "snow-child": Object.freeze({
+    id: 'snow-child',
+    name: 'Snow Child',
+    types: ['Ice', 'Ghost'],
+    baseStats: { hp: 46, atk: 42, def: 44, spd: 62, spc: 68 },
+    catchRate: 160,
+    baseXp: 66,
+    evolvesTo: 'yuki-onna',
+    evolveLevel: 15,
+    moves: ['frost-shard', 'grave-chill', 'black-rime', 'dread-gaze'],
+  }),
+  "sleek-pup": Object.freeze({
+    id: 'sleek-pup',
+    name: 'Sleek Pup',
+    types: ['Water'],
+    baseStats: { hp: 52, atk: 46, def: 50, spd: 54, spc: 56 },
+    catchRate: 180,
+    baseXp: 64,
+    evolvesTo: 'selkie',
+    evolveLevel: 15,
+    moves: ['brook-jet', 'shoulder-bash', 'river-mist', 'bristle-guard'],
+  }),
+  "jack-frost": Object.freeze({
+    id: 'jack-frost',
+    name: 'Jack Frost',
+    types: ['Ice'],
+    baseStats: { hp: 70, atk: 68, def: 66, spd: 102, spc: 98 },
+    catchRate: 65,
+    baseXp: 176,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['winter-wrath', 'hoarfrost-gale', 'black-rime', 'war-charge'],
+  }),
+  "bull-calf": Object.freeze({
+    id: 'bull-calf',
+    name: 'Bull Calf',
+    types: ['Fighting'],
+    baseStats: { hp: 54, atk: 68, def: 58, spd: 50, spc: 34 },
+    catchRate: 160,
+    baseXp: 70,
+    evolvesTo: 'minotaur',
+    evolveLevel: 15,
+    moves: ['knuckle-blow', 'shoulder-bash', 'war-stance', 'bristle-guard'],
+  }),
+  minotaur: Object.freeze({
+    id: 'minotaur',
+    name: 'Minotaur',
+    types: ['Fighting'],
+    baseStats: { hp: 96, atk: 116, def: 94, spd: 78, spc: 64 },
+    catchRate: 45,
+    baseXp: 204,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+  }),
+  ogre: Object.freeze({
+    id: 'ogre',
+    name: 'Ogre',
+    types: ['Fighting'],
+    baseStats: { hp: 108, atk: 114, def: 92, spd: 58, spc: 64 },
+    catchRate: 50,
+    baseXp: 196,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+  }),
+  crownlet: Object.freeze({
+    id: 'crownlet',
+    name: 'Crownlet',
+    types: ['Poison'],
+    baseStats: { hp: 44, atk: 58, def: 46, spd: 60, spc: 54 },
+    catchRate: 160,
+    baseXp: 66,
+    evolvesTo: 'basilisk',
+    evolveLevel: 15,
+    moves: ['venom-nip', 'shoulder-bash', 'miasma-cloud', 'savage-howl'],
+  }),
+  basilisk: Object.freeze({
+    id: 'basilisk',
+    name: 'Basilisk',
+    types: ['Poison'],
+    baseStats: { hp: 86, atk: 102, def: 84, spd: 88, spc: 98 },
+    catchRate: 45,
+    baseXp: 202,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['plague-bite', 'blight-fang', 'miasma-cloud', 'war-charge'],
+  }),
+  manticore: Object.freeze({
+    id: 'manticore',
+    name: 'Manticore',
+    types: ['Poison', 'Flying'],
+    baseStats: { hp: 88, atk: 106, def: 82, spd: 94, spc: 88 },
+    catchRate: 45,
+    baseXp: 204,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['plague-bite', 'tempest-swoop', 'miasma-cloud', 'gale-dive'],
+  }),
+  eaglet: Object.freeze({
+    id: 'eaglet',
+    name: 'Eaglet',
+    types: ['Flying'],
+    baseStats: { hp: 48, atk: 58, def: 46, spd: 62, spc: 44 },
+    catchRate: 160,
+    baseXp: 68,
+    evolvesTo: 'griffin',
+    evolveLevel: 15,
+    moves: ['talon-rake', 'shoulder-bash', 'shrill-screech', 'swift-lunge'],
+  }),
+  griffin: Object.freeze({
+    id: 'griffin',
+    name: 'Griffin',
+    types: ['Flying'],
+    baseStats: { hp: 86, atk: 102, def: 82, spd: 98, spc: 76 },
+    catchRate: 50,
+    baseXp: 192,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['tempest-swoop', 'gale-dive', 'shrill-screech', 'war-charge'],
+  }),
+  sphinx: Object.freeze({
+    id: 'sphinx',
+    name: 'Sphinx',
+    types: ['Psychic'],
+    baseStats: { hp: 92, atk: 84, def: 86, spd: 88, spc: 116 },
+    catchRate: 45,
+    baseXp: 208,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['mind-rend', 'hex-pulse', 'witch-trance', 'war-charge'],
+  }),
+  winglet: Object.freeze({
+    id: 'winglet',
+    name: 'Winglet',
+    types: ['Dragon', 'Flying'],
+    baseStats: { hp: 48, atk: 60, def: 48, spd: 64, spc: 54 },
+    catchRate: 120,
+    baseXp: 72,
+    evolvesTo: 'wyvern',
+    evolveLevel: 15,
+    moves: ['drake-breath', 'talon-rake', 'wyrm-glare', 'shrill-screech'],
+  }),
+  wyvern: Object.freeze({
+    id: 'wyvern',
+    name: 'Wyvern',
+    types: ['Dragon', 'Flying'],
+    baseStats: { hp: 86, atk: 104, def: 82, spd: 100, spc: 90 },
+    catchRate: 45,
+    baseXp: 202,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['ancient-fire', 'tempest-swoop', 'wyrm-glare', 'gale-dive'],
+  }),
+  redcap: Object.freeze({
+    id: 'redcap',
+    name: 'Redcap',
+    types: ['Fighting'],
+    baseStats: { hp: 78, atk: 102, def: 74, spd: 96, spc: 64 },
+    catchRate: 60,
+    baseXp: 184,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+  }),
+  leviathan: Object.freeze({
+    id: 'leviathan',
+    name: 'Leviathan',
+    types: ['Water'],
+    baseStats: { hp: 116, atk: 104, def: 96, spd: 88, spc: 116 },
+    catchRate: 20,
+    baseXp: 236,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['abyssal-tide', 'chill-surge', 'river-mist', 'war-charge'],
+  }),
+  behemoth: Object.freeze({
+    id: 'behemoth',
+    name: 'Behemoth',
+    types: ['Ground'],
+    baseStats: { hp: 122, atk: 118, def: 114, spd: 64, spc: 96 },
+    catchRate: 20,
+    baseXp: 238,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['earth-rend', 'tusk-furrow', 'bristle-guard', 'war-charge'],
+  }),
+  lindworm: Object.freeze({
+    id: 'lindworm',
+    name: 'Lindworm',
+    types: ['Dragon', 'Ground'],
+    baseStats: { hp: 98, atk: 108, def: 96, spd: 74, spc: 92 },
+    catchRate: 45,
+    baseXp: 206,
+    evolvesTo: null,
+    evolveLevel: null,
+    moves: ['ancient-fire', 'earth-rend', 'wyrm-glare', 'tusk-furrow'],
+  }),
 });
 
 /**
@@ -2724,6 +3950,9 @@ function normalizeMove(raw) {
  */
 function createEngineAdapter(engine = null) {
   function getSpecies(speciesId) {
+    if (speciesId === THE_BOUND_ONE.id) {
+      return THE_BOUND_ONE;
+    }
     if (engine) {
       if (typeof engine.getSpecies === 'function') {
         const s = engine.getSpecies(speciesId);
@@ -2752,6 +3981,9 @@ function createEngineAdapter(engine = null) {
   }
 
   function getStats(monster) {
+    if (monster && monster.speciesId === THE_BOUND_ONE.id) {
+      return calcStatsFromSpecies(THE_BOUND_ONE, monster.level || THE_BOUND_ONE.level);
+    }
     if (engine) {
       if (typeof engine.getStats === 'function') {
         const st = engine.getStats(monster);
@@ -2811,6 +4043,9 @@ function createEngineAdapter(engine = null) {
   }
 
   function getMoves(monster) {
+    if (monster && monster.speciesId === THE_BOUND_ONE.id) {
+      return THE_BOUND_ONE.moves.map(getMove).filter(Boolean);
+    }
     if (Array.isArray(monster.moves) && monster.moves.length > 0) {
       return monster.moves.map(getMove).filter(Boolean);
     }
@@ -2952,10 +4187,283 @@ const CASSIAN_VOLE = Object.freeze({
   ]),
 });
 
+const SEVERIN_QUILL = Object.freeze({
+  id: 'severin-quill',
+  name: 'Warden Severin Quill',
+  title: 'Warden of the Ashen Coast',
+  town: 'gullhaven',
+  crestId: 'tide',
+  crestName: 'Tide Crest',
+  pageId: 'page-4',
+  pageName: 'Fourth Binding Page',
+  flag: 'wardenGullhavenDefeated',
+  extraFlag: 'wardenQuillDefeated',
+  pronoun: 'his',
+  coinReward: 450,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'selkie', level: 44 }),
+    Object.freeze({ speciesId: 'leatherwing', level: 45 }),
+    Object.freeze({ speciesId: 'griffin', level: 46 }),
+    Object.freeze({ speciesId: 'kelpie', level: 48 }),
+  ]),
+});
+
+const TAM_ALDERCROFT = Object.freeze({
+  id: 'tam-aldercroft',
+  name: 'Warden Tam Aldercroft',
+  title: 'Warden of the Mill Towns',
+  town: 'ironholt',
+  crestId: 'deep',
+  crestName: 'Deep Crest',
+  pageId: 'page-5',
+  pageName: 'Fifth Binding Page',
+  flag: 'wardenIronholtDefeated',
+  extraFlag: 'wardenAldercroftDefeated',
+  pronoun: 'his',
+  coinReward: 550,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'kobold', level: 54 }),
+    Object.freeze({ speciesId: 'stone-golem', level: 55 }),
+    Object.freeze({ speciesId: 'troll', level: 56 }),
+    Object.freeze({ speciesId: 'the-kingsguard', level: 58 }),
+  ]),
+});
+
+const YSOLT_MARROW = Object.freeze({
+  id: 'ysolt-marrow',
+  name: 'Warden Ysolt Marrow',
+  title: 'Warden of the Barrow Downs',
+  town: 'barrowgate',
+  crestId: 'barrow',
+  crestName: 'Barrow Crest',
+  pageId: 'page-6',
+  pageName: 'Sixth Binding Page',
+  flag: 'wardenBarrowgateDefeated',
+  extraFlag: 'wardenMarrowDefeated',
+  pronoun: 'her',
+  coinReward: 650,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'revenant', level: 62 }),
+    Object.freeze({ speciesId: 'banshee', level: 63 }),
+    Object.freeze({ speciesId: 'master-vampire', level: 64 }),
+    Object.freeze({ speciesId: 'lich', level: 66 }),
+  ]),
+});
+
+const ODILE_BRANDT = Object.freeze({
+  id: 'odile-brandt',
+  name: 'Warden Odile Brandt',
+  title: 'Warden of the Snows',
+  town: 'frostmere',
+  crestId: 'frost',
+  crestName: 'Frost Crest',
+  pageId: 'page-7',
+  pageName: 'Seventh Binding Page',
+  flag: 'wardenFrostmereDefeated',
+  extraFlag: 'wardenBrandtDefeated',
+  pronoun: 'her',
+  coinReward: 750,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'jack-frost', level: 68 }),
+    Object.freeze({ speciesId: 'yeti', level: 69 }),
+    Object.freeze({ speciesId: 'yuki-onna', level: 70 }),
+    Object.freeze({ speciesId: 'wendigo', level: 72 }),
+  ]),
+});
+
+const RUPRECHT_HALLOW = Object.freeze({
+  id: 'ruprecht-hallow',
+  name: 'Warden Ruprecht Hallow',
+  title: 'Warden of the Border Marches',
+  town: 'kingsreach',
+  crestId: 'dragon',
+  crestName: 'Dragon Crest',
+  pageId: 'page-8',
+  pageName: 'Eighth Binding Page',
+  flag: 'wardenKingsreachDefeated',
+  extraFlag: 'wardenHallowDefeated',
+  pronoun: 'his',
+  coinReward: 850,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'drake', level: 75 }),
+    Object.freeze({ speciesId: 'wyvern', level: 76 }),
+    Object.freeze({ speciesId: 'lindworm', level: 77 }),
+    Object.freeze({ speciesId: 'dragon', level: 80 }),
+  ]),
+});
+
+// Stage 5: The Court of Four (builder-composed names, titles, specialties, and parties — flagged for ruling).
+const BERENGAR_ASH = Object.freeze({
+  id: 'berengar-ash',
+  role: 'court',
+  order: 1,
+  name: 'Lord Berengar Ash',
+  title: 'Master of the Hearth',
+  town: 'crownspire',
+  specialty: 'Fire',
+  crestId: null,
+  crestName: null,
+  pageId: null,
+  pageName: null,
+  flag: 'courtBerengarDefeated',
+  extraFlag: 'court1Defeated',
+  pronoun: 'his',
+  coinReward: 1000,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'hellhound', level: 85 }),
+    Object.freeze({ speciesId: 'great-salamander', level: 86 }),
+    Object.freeze({ speciesId: 'chimera', level: 87 }),
+    Object.freeze({ speciesId: 'marchosias', level: 88 }),
+    Object.freeze({ speciesId: 'cerberus', level: 89 }),
+  ]),
+});
+
+const ISOLDE_IRONHAND = Object.freeze({
+  id: 'isolde-ironhand',
+  role: 'court',
+  order: 2,
+  name: 'Dame Isolde Ironhand',
+  title: 'Marshal of the Lists',
+  town: 'crownspire',
+  specialty: 'Fighting',
+  crestId: null,
+  crestName: null,
+  pageId: null,
+  pageName: null,
+  flag: 'courtIsoldeDefeated',
+  extraFlag: 'court2Defeated',
+  pronoun: 'her',
+  coinReward: 1100,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'redcap', level: 88 }),
+    Object.freeze({ speciesId: 'ogre', level: 89 }),
+    Object.freeze({ speciesId: 'minotaur', level: 90 }),
+    Object.freeze({ speciesId: 'sasquatch', level: 91 }),
+    Object.freeze({ speciesId: 'the-kings-answer', level: 92 }),
+  ]),
+});
+
+const CORVUS_HALE = Object.freeze({
+  id: 'corvus-hale',
+  role: 'court',
+  order: 3,
+  name: 'Magister Corvus Hale',
+  title: 'Keeper of the Codex',
+  town: 'crownspire',
+  specialty: 'Psychic',
+  crestId: null,
+  crestName: null,
+  pageId: null,
+  pageName: null,
+  flag: 'courtCorvusDefeated',
+  extraFlag: 'court3Defeated',
+  pronoun: 'his',
+  coinReward: 1200,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'cait-sith', level: 91 }),
+    Object.freeze({ speciesId: 'mothman', level: 92 }),
+    Object.freeze({ speciesId: 'sphinx', level: 93 }),
+    Object.freeze({ speciesId: 'nine-tailed-kitsune', level: 94 }),
+    Object.freeze({ speciesId: 'the-book-of-names', level: 95 }),
+  ]),
+});
+
+const VESPERA_THORNE = Object.freeze({
+  id: 'vespera-thorne',
+  role: 'court',
+  order: 4,
+  name: 'Lady Vespera Thorne',
+  title: 'Mistress of Blight',
+  town: 'crownspire',
+  specialty: 'Poison',
+  crestId: null,
+  crestName: null,
+  pageId: null,
+  pageName: null,
+  flag: 'courtVesperaDefeated',
+  extraFlag: 'court4Defeated',
+  pronoun: 'her',
+  coinReward: 1300,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'cockatrice', level: 94 }),
+    Object.freeze({ speciesId: 'the-rat-king', level: 95 }),
+    Object.freeze({ speciesId: 'manticore', level: 96 }),
+    Object.freeze({ speciesId: 'hydra', level: 97 }),
+    Object.freeze({ speciesId: 'basilisk', level: 98 }),
+  ]),
+});
+
+// Stage 5: High Tamer of the Crown (builder-composed name & elite party — flagged for ruling).
+const HIGH_TAMER_GODFREY_VANE = Object.freeze({
+  id: 'godfrey-vane',
+  role: 'high-tamer',
+  name: 'High Tamer Godfrey Vane',
+  title: 'High Tamer of the Crown',
+  town: 'crownspire',
+  specialty: 'Mixed Elite',
+  crestId: null,
+  crestName: null,
+  pageId: null,
+  pageName: null,
+  flag: 'highTamerDefeated',
+  extraFlag: 'godfreyVaneDefeated',
+  pronoun: 'his',
+  coinReward: 2000,
+  teamSpec: Object.freeze([
+    Object.freeze({ speciesId: 'the-kingsguard', level: 95 }),
+    Object.freeze({ speciesId: 'leshy', level: 96 }),
+    Object.freeze({ speciesId: 'kraken', level: 97 }),
+    Object.freeze({ speciesId: 'the-hoard', level: 98 }),
+    Object.freeze({ speciesId: 'behemoth', level: 99 }),
+    Object.freeze({ speciesId: 'dragon', level: 100 }),
+  ]),
+});
+
+const COURT_OF_FOUR_ORDER = Object.freeze([
+  'berengar-ash',
+  'isolde-ironhand',
+  'corvus-hale',
+  'vespera-thorne',
+]);
+
+const COURT_OF_FOUR_SPECS = Object.freeze({
+  'berengar-ash': BERENGAR_ASH,
+  'isolde-ironhand': ISOLDE_IRONHAND,
+  'corvus-hale': CORVUS_HALE,
+  'vespera-thorne': VESPERA_THORNE,
+});
+
+// Non-Bestiary story adversary for The Binding Hollow finale.
+// Intentionally NEVER added to SLICE_SPECIES or engine/data.js: the Bound One is
+// bound, never caught, never sealed, and must never appear in Bestiary seen/sealed data.
+const THE_BOUND_ONE = Object.freeze({
+  id: 'the-bound-one',
+  name: 'The Bound One',
+  level: 100,
+  types: Object.freeze(['Ghost', 'Dragon']),
+  baseStats: Object.freeze({ hp: 255, atk: 92, def: 130, spd: 82, spc: 96 }),
+  catchRate: 0,
+  baseXp: 0,
+  evolvesTo: null,
+  evolveLevel: null,
+  moves: Object.freeze(['ancient-fire', 'soul-toll', 'dread-wail', 'dread-gaze']),
+  notInBestiary: true,
+});
+
 const WARDEN_SPECS = Object.freeze({
   'ossian-grey': OSSIAN_GREY,
   'maudlin-pyke': MAUDLIN_PYKE,
   'cassian-vole': CASSIAN_VOLE,
+  'severin-quill': SEVERIN_QUILL,
+  'tam-aldercroft': TAM_ALDERCROFT,
+  'ysolt-marrow': YSOLT_MARROW,
+  'odile-brandt': ODILE_BRANDT,
+  'ruprecht-hallow': RUPRECHT_HALLOW,
+  'berengar-ash': BERENGAR_ASH,
+  'isolde-ironhand': ISOLDE_IRONHAND,
+  'corvus-hale': CORVUS_HALE,
+  'vespera-thorne': VESPERA_THORNE,
+  'godfrey-vane': HIGH_TAMER_GODFREY_VANE,
 });
 
 function getWardenSpec(wardenId = 'ossian-grey') {
@@ -2963,7 +4471,7 @@ function getWardenSpec(wardenId = 'ossian-grey') {
 }
 
 /**
- * Build a Warden's 3-monster team.
+ * Build a Warden's, Court member's, or High Tamer's team.
  * Supports both createWardenTeam(engine) (Ossian Grey, backward-compatible)
  * and createWardenTeam(wardenId, engine).
  */
@@ -2978,8 +4486,9 @@ function createWardenTeam(wardenIdOrEngine = null, maybeEngine = null) {
   }
   const spec = getWardenSpec(wardenId);
   const adapter = createEngineAdapter(engine);
+  const sealTier = spec.role === 'court' || spec.role === 'high-tamer' ? 'silver' : 'iron';
   return spec.teamSpec.map(({ speciesId, level }) =>
-    adapter.createMonsterInstance(speciesId, level, 'iron')
+    adapter.createMonsterInstance(speciesId, level, sealTier)
   );
 }
 
@@ -2991,6 +4500,66 @@ function createVoleTeam(engine = null) {
   return createWardenTeam('cassian-vole', engine);
 }
 
+function createQuillTeam(engine = null) {
+  return createWardenTeam('severin-quill', engine);
+}
+
+function createAldercroftTeam(engine = null) {
+  return createWardenTeam('tam-aldercroft', engine);
+}
+
+function createMarrowTeam(engine = null) {
+  return createWardenTeam('ysolt-marrow', engine);
+}
+
+function createBrandtTeam(engine = null) {
+  return createWardenTeam('odile-brandt', engine);
+}
+
+function createHallowTeam(engine = null) {
+  return createWardenTeam('ruprecht-hallow', engine);
+}
+
+function createCourtTeam(memberId = 'berengar-ash', engine = null) {
+  return createWardenTeam(memberId, engine);
+}
+
+function createBerengarTeam(engine = null) {
+  return createWardenTeam('berengar-ash', engine);
+}
+
+function createIsoldeTeam(engine = null) {
+  return createWardenTeam('isolde-ironhand', engine);
+}
+
+function createCorvusTeam(engine = null) {
+  return createWardenTeam('corvus-hale', engine);
+}
+
+function createVesperaTeam(engine = null) {
+  return createWardenTeam('vespera-thorne', engine);
+}
+
+function createHighTamerTeam(engine = null) {
+  return createWardenTeam('godfrey-vane', engine);
+}
+
+function createBoundOneTeam() {
+  const stats = calcStatsFromSpecies(THE_BOUND_ONE, THE_BOUND_ONE.level);
+  return [
+    {
+      speciesId: THE_BOUND_ONE.id,
+      level: THE_BOUND_ONE.level,
+      xp: 0,
+      hp: stats.maxHp,
+      status: null,
+      sealTier: null,
+      moves: [...THE_BOUND_ONE.moves],
+      notInBestiary: true,
+    },
+  ];
+}
+
 __exports.MOVES = MOVES;
 __exports.SLICE_SPECIES = SLICE_SPECIES;
 __exports.calcStatsFromSpecies = calcStatsFromSpecies;
@@ -3000,11 +4569,36 @@ __exports.createEngineAdapter = createEngineAdapter;
 __exports.OSSIAN_GREY = OSSIAN_GREY;
 __exports.MAUDLIN_PYKE = MAUDLIN_PYKE;
 __exports.CASSIAN_VOLE = CASSIAN_VOLE;
+__exports.SEVERIN_QUILL = SEVERIN_QUILL;
+__exports.TAM_ALDERCROFT = TAM_ALDERCROFT;
+__exports.YSOLT_MARROW = YSOLT_MARROW;
+__exports.ODILE_BRANDT = ODILE_BRANDT;
+__exports.RUPRECHT_HALLOW = RUPRECHT_HALLOW;
+__exports.BERENGAR_ASH = BERENGAR_ASH;
+__exports.ISOLDE_IRONHAND = ISOLDE_IRONHAND;
+__exports.CORVUS_HALE = CORVUS_HALE;
+__exports.VESPERA_THORNE = VESPERA_THORNE;
+__exports.HIGH_TAMER_GODFREY_VANE = HIGH_TAMER_GODFREY_VANE;
+__exports.COURT_OF_FOUR_ORDER = COURT_OF_FOUR_ORDER;
+__exports.COURT_OF_FOUR_SPECS = COURT_OF_FOUR_SPECS;
+__exports.THE_BOUND_ONE = THE_BOUND_ONE;
 __exports.WARDEN_SPECS = WARDEN_SPECS;
 __exports.getWardenSpec = getWardenSpec;
 __exports.createWardenTeam = createWardenTeam;
 __exports.createPykeTeam = createPykeTeam;
 __exports.createVoleTeam = createVoleTeam;
+__exports.createQuillTeam = createQuillTeam;
+__exports.createAldercroftTeam = createAldercroftTeam;
+__exports.createMarrowTeam = createMarrowTeam;
+__exports.createBrandtTeam = createBrandtTeam;
+__exports.createHallowTeam = createHallowTeam;
+__exports.createCourtTeam = createCourtTeam;
+__exports.createBerengarTeam = createBerengarTeam;
+__exports.createIsoldeTeam = createIsoldeTeam;
+__exports.createCorvusTeam = createCorvusTeam;
+__exports.createVesperaTeam = createVesperaTeam;
+__exports.createHighTamerTeam = createHighTamerTeam;
+__exports.createBoundOneTeam = createBoundOneTeam;
 
 });
 
@@ -3175,27 +4769,36 @@ __exports.getTypeEffectiveness = getTypeEffectiveness;
 
 __define("engine/data.js", function (__exports, __require, __dynImport) {
 // AUTO-GENERATED by engine/generate-data.js from ../../game/monsters.json
-// and ../../game/encounters.json (tables Z1, Z2, Z3). Do not hand-edit; re-run the generator.
+// and ../../game/encounters.json (all 12 first-country zone tables Z1-Z12
+// plus specialty pools for Wardens 1-8, the Court of Four, and the High Tamer).
+// Do not hand-edit; re-run the generator.
 // Pure ES module, zero dependencies, browser- and Node-safe.
 
 const { MOVES, getMove } = __require("engine/moves.js");
 
 
-
 const SLICE_META = Object.freeze({
-  speciesCount: 62,
+  speciesCount: 119,
   sources: Object.freeze([
     'game/monsters.json',
     'game/encounters.json#millers-road',
     'game/encounters.json#fenwick-forest',
     'game/encounters.json#thornwilds',
+    'game/encounters.json#salt-road',
+    'game/encounters.json#tidewater',
+    'game/encounters.json#iron-road',
+    'game/encounters.json#kobold-deep',
+    'game/encounters.json#ashen-downs',
+    'game/encounters.json#fields-of-the-dead',
+    'game/encounters.json#white-waste',
+    'game/encounters.json#kings-road',
+    'game/encounters.json#long-stair',
   ]),
   includes: Object.freeze([
     'Starter lines (Sprig, Cindernewt, Merecolt)',
-    'The Miller\'s Road (Z1) species and full evolution lines',
-    'Fenwick Forest (Z2) species and full evolution lines',
-    'The Thornwilds (Z3) species and full evolution lines',
-    'Warden Ossian Grey (Rock), Maudlin Pyke (Water/Poison), and Cassian Vole (Grass/Poison) lines',
+    'All 12 first-country encounter tables (Z1-Z12) and their full evolution lines',
+    'Specialty pools and full lines for Wardens 1-8 (Ossian, Pyke, Vole, Quill, Aldercroft, Marrow, Brandt, Hallow)',
+    'Specialty pools and full lines for the Court of Four and the High Tamer of the Crown',
   ]),
 });
 
@@ -3241,6 +4844,117 @@ const Z3_SPECIES_IDS = Object.freeze([
   "soot"
 ]);
 
+const Z4_SPECIES_IDS = Object.freeze([
+  "raven",
+  "merecolt",
+  "pip",
+  "hare",
+  "cockerel",
+  "kid",
+  "grass-snake",
+  "shoat",
+  "owlet",
+  "cindernewt"
+]);
+
+const Z5_SPECIES_IDS = Object.freeze([
+  "driblet",
+  "goldfish",
+  "merecolt",
+  "sleek-pup",
+  "fatfish",
+  "merehorse",
+  "kraken",
+  "leviathan"
+]);
+
+const Z6_SPECIES_IDS = Object.freeze([
+  "clank",
+  "knocker",
+  "gob",
+  "nail",
+  "whelp",
+  "clay-figure",
+  "latchling",
+  "cindernewt",
+  "briar-sapling",
+  "coalback"
+]);
+
+const Z7_SPECIES_IDS = Object.freeze([
+  "knocker",
+  "clank",
+  "latchling",
+  "pip",
+  "clay-figure",
+  "trollkin",
+  "the-hoard"
+]);
+
+const Z8_SPECIES_IDS = Object.freeze([
+  "whelp",
+  "hellhound",
+  "cindernewt",
+  "soot",
+  "nail",
+  "flutterbook",
+  "raven",
+  "two-headed-hound",
+  "coalback",
+  "warbrand"
+]);
+
+const Z9_SPECIES_IDS = Object.freeze([
+  "wispling",
+  "bonepicker",
+  "gravegnaw",
+  "fledgling-vampire",
+  "soot",
+  "revenant",
+  "ghoul",
+  "necromancer",
+  "elder-ghoul"
+]);
+
+const Z10_SPECIES_IDS = Object.freeze([
+  "yeti",
+  "timber-cub",
+  "hare",
+  "owlet",
+  "pip",
+  "soot",
+  "woods-ape",
+  "three-tail-fox",
+  "pale-cocoon"
+]);
+
+const Z11_SPECIES_IDS = Object.freeze([
+  "raven",
+  "whelp",
+  "merecolt",
+  "gob",
+  "knocker",
+  "cindernewt",
+  "goblin",
+  "merehorse",
+  "three-tail-fox",
+  "warbrand"
+]);
+
+const Z12_SPECIES_IDS = Object.freeze([
+  "wyrmling",
+  "clank",
+  "nail",
+  "flutterbook",
+  "whelp",
+  "gob",
+  "drake",
+  "suit-of-armor",
+  "grimoire",
+  "dragon",
+  "behemoth"
+]);
+
 const WARDEN_ROCK_IDS = Object.freeze([
   "clay-figure",
   "stone-golem",
@@ -3262,6 +4976,82 @@ const WARDEN_THORNBURY_IDS = Object.freeze([
   "briar-sapling",
   "hoop-snake",
   "mandrake"
+]);
+
+const WARDEN_GULLHAVEN_IDS = Object.freeze([
+  "selkie",
+  "leatherwing",
+  "griffin",
+  "kelpie"
+]);
+
+const WARDEN_IRONHOLT_IDS = Object.freeze([
+  "kobold",
+  "stone-golem",
+  "troll",
+  "the-kingsguard"
+]);
+
+const WARDEN_BARROWGATE_IDS = Object.freeze([
+  "revenant",
+  "banshee",
+  "master-vampire",
+  "lich"
+]);
+
+const WARDEN_FROSTMERE_IDS = Object.freeze([
+  "jack-frost",
+  "yeti",
+  "yuki-onna",
+  "wendigo"
+]);
+
+const WARDEN_KINGSREACH_IDS = Object.freeze([
+  "drake",
+  "wyvern",
+  "lindworm",
+  "dragon"
+]);
+
+const COURT_FIRE_IDS = Object.freeze([
+  "hellhound",
+  "great-salamander",
+  "chimera",
+  "marchosias",
+  "cerberus"
+]);
+
+const COURT_FIGHTING_IDS = Object.freeze([
+  "redcap",
+  "ogre",
+  "minotaur",
+  "sasquatch",
+  "the-kings-answer"
+]);
+
+const COURT_PSYCHIC_IDS = Object.freeze([
+  "cait-sith",
+  "mothman",
+  "sphinx",
+  "nine-tailed-kitsune",
+  "the-book-of-names"
+]);
+
+const COURT_POISON_IDS = Object.freeze([
+  "cockatrice",
+  "the-rat-king",
+  "manticore",
+  "hydra",
+  "basilisk"
+]);
+
+const HIGH_TAMER_IDS = Object.freeze([
+  "the-kingsguard",
+  "leshy",
+  "kraken",
+  "the-hoard",
+  "behemoth",
+  "dragon"
 ]);
 
 const SPECIES = Object.freeze({
@@ -4075,6 +5865,96 @@ const SPECIES = Object.freeze({
       "war-charge"
     ]
   },
+  "wyrmling": {
+    "id": "wyrmling",
+    "name": "Wyrmling",
+    "types": [
+      "Dragon"
+    ],
+    "stage": "base",
+    "line": "The True Dragon",
+    "description": "A wingless dragonet, all appetite and smoke, small enough to be underestimated exactly once.",
+    "baseStats": {
+      "hp": 52,
+      "atk": 64,
+      "def": 52,
+      "spd": 58,
+      "spc": 64
+    },
+    "catchRate": 75,
+    "baseXp": 76,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "drake",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "drake-breath",
+      "shoulder-bash",
+      "wyrm-glare",
+      "savage-howl"
+    ]
+  },
+  "drake": {
+    "id": "drake",
+    "name": "Drake",
+    "types": [
+      "Dragon"
+    ],
+    "stage": "mid",
+    "line": "The True Dragon",
+    "description": "A young drake, wings grown, fire coming in; it has started, in a small way, to hoard.",
+    "baseStats": {
+      "hp": 74,
+      "atk": 86,
+      "def": 74,
+      "spd": 78,
+      "spc": 86
+    },
+    "catchRate": 45,
+    "baseXp": 164,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "dragon",
+      "level": 45
+    },
+    "evolvesFrom": "wyrmling",
+    "learnset": [
+      "wyrm-flame",
+      "drake-breath",
+      "wyrm-glare",
+      "feral-maul"
+    ]
+  },
+  "dragon": {
+    "id": "dragon",
+    "name": "Dragon",
+    "types": [
+      "Dragon"
+    ],
+    "stage": "final",
+    "line": "The True Dragon",
+    "description": "The true dragon of the stories: old, winged, fire-hearted, and rich beyond the dreams of kings.",
+    "baseStats": {
+      "hp": 104,
+      "atk": 116,
+      "def": 96,
+      "spd": 92,
+      "spc": 112
+    },
+    "catchRate": 25,
+    "baseXp": 234,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": "drake",
+    "learnset": [
+      "ancient-fire",
+      "wyrm-flame",
+      "wyrm-glare",
+      "war-charge"
+    ]
+  },
   "mandrake-sprout": {
     "id": "mandrake-sprout",
     "name": "Mandrake Sprout",
@@ -4167,6 +6047,62 @@ const SPECIES = Object.freeze({
       "hearth-lullaby"
     ]
   },
+  "hellhound": {
+    "id": "hellhound",
+    "name": "Hellhound",
+    "types": [
+      "Fire"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "The black dog of ill omen, seen on lonely roads before a death in the parish; its eyes are coals and it does not bark.",
+    "baseStats": {
+      "hp": 76,
+      "atk": 92,
+      "def": 70,
+      "spd": 96,
+      "spc": 82
+    },
+    "catchRate": 65,
+    "baseXp": 178,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "forge-blaze",
+      "cinder-jet",
+      "ash-cloud",
+      "war-charge"
+    ]
+  },
+  "yeti": {
+    "id": "yeti",
+    "name": "Yeti",
+    "types": [
+      "Ice"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "The wild man of the high snows, who leaves footprints bigger than a sledge and is gone before the wind covers them.",
+    "baseStats": {
+      "hp": 96,
+      "atk": 102,
+      "def": 84,
+      "spd": 72,
+      "spc": 80
+    },
+    "catchRate": 55,
+    "baseXp": 186,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "winter-wrath",
+      "hoarfrost-gale",
+      "black-rime",
+      "war-charge"
+    ]
+  },
   "gargoyle": {
     "id": "gargoyle",
     "name": "Gargoyle",
@@ -4194,6 +6130,429 @@ const SPECIES = Object.freeze({
       "talon-rake",
       "stone-brace",
       "shrill-screech"
+    ]
+  },
+  "banshee": {
+    "id": "banshee",
+    "name": "Banshee",
+    "types": [
+      "Ghost"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "The keening woman of Irish lore, whose cry is heard in the night before a death in the family she follows.",
+    "baseStats": {
+      "hp": 72,
+      "atk": 64,
+      "def": 66,
+      "spd": 100,
+      "spc": 108
+    },
+    "catchRate": 55,
+    "baseXp": 184,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "soul-toll",
+      "dread-wail",
+      "dread-gaze",
+      "war-charge"
+    ]
+  },
+  "wendigo": {
+    "id": "wendigo",
+    "name": "Wendigo",
+    "types": [
+      "Ice",
+      "Ghost"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "The hunger spirit of the northern woods: it ate and ate through the long winter and was never, ever filled.",
+    "baseStats": {
+      "hp": 92,
+      "atk": 106,
+      "def": 78,
+      "spd": 94,
+      "spc": 92
+    },
+    "catchRate": 45,
+    "baseXp": 204,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "winter-wrath",
+      "soul-toll",
+      "black-rime",
+      "dread-wail"
+    ]
+  },
+  "fledgling-vampire": {
+    "id": "fledgling-vampire",
+    "name": "Fledgling Vampire",
+    "types": [
+      "Ghost",
+      "Flying"
+    ],
+    "stage": "base",
+    "line": "The Vampire",
+    "description": "A fresh corpse that got up wrong. Grave-dirt still under its nails, confused, clumsy, feeding the way a drowning man grabs — messy and desperate. It doesn't know what it is yet.",
+    "baseStats": {
+      "hp": 48,
+      "atk": 56,
+      "def": 44,
+      "spd": 58,
+      "spc": 48
+    },
+    "catchRate": 170,
+    "baseXp": 66,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "vampire",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "grave-chill",
+      "talon-rake",
+      "dread-gaze",
+      "shrill-screech"
+    ]
+  },
+  "vampire": {
+    "id": "vampire",
+    "name": "Vampire",
+    "types": [
+      "Ghost",
+      "Flying"
+    ],
+    "stage": "mid",
+    "line": "The Vampire",
+    "description": "The Slavic original, not the count in the cape: a body bloated and dark with other people's blood, face more corpse than man, strong the way a swollen river is strong.",
+    "baseStats": {
+      "hp": 74,
+      "atk": 84,
+      "def": 68,
+      "spd": 78,
+      "spc": 72
+    },
+    "catchRate": 80,
+    "baseXp": 154,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "master-vampire",
+      "level": 45
+    },
+    "evolvesFrom": "fledgling-vampire",
+    "learnset": [
+      "dread-wail",
+      "gale-dive",
+      "dread-gaze",
+      "shrill-screech"
+    ]
+  },
+  "master-vampire": {
+    "id": "master-vampire",
+    "name": "Master Vampire",
+    "types": [
+      "Ghost",
+      "Flying"
+    ],
+    "stage": "final",
+    "line": "The Vampire",
+    "description": "Centuries in, the human shape is nearly gone: limbs too long, skin stretched into wings, face gone bat. Power, in this line, costs you your face.",
+    "baseStats": {
+      "hp": 96,
+      "atk": 108,
+      "def": 84,
+      "spd": 102,
+      "spc": 94
+    },
+    "catchRate": 40,
+    "baseXp": 218,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": "vampire",
+    "learnset": [
+      "soul-toll",
+      "tempest-swoop",
+      "dread-gaze",
+      "gale-dive"
+    ]
+  },
+  "gravegnaw": {
+    "id": "gravegnaw",
+    "name": "Gravegnaw",
+    "types": [
+      "Ghost",
+      "Ground"
+    ],
+    "stage": "base",
+    "line": "The Ghoul",
+    "description": "A hyena-backed pup-thing that lives in graveyards and eats what the ground gives up. All jaw and patience.",
+    "baseStats": {
+      "hp": 50,
+      "atk": 62,
+      "def": 50,
+      "spd": 52,
+      "spc": 38
+    },
+    "catchRate": 175,
+    "baseXp": 64,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "ghoul",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "grave-chill",
+      "mire-clod",
+      "dread-gaze",
+      "bristle-guard"
+    ]
+  },
+  "ghoul": {
+    "id": "ghoul",
+    "name": "Ghoul",
+    "types": [
+      "Ghost",
+      "Ground"
+    ],
+    "stage": "mid",
+    "line": "The Ghoul",
+    "description": "From Arabic lore, the desert and graveyard corpse-eater: hunched, long-armed, jaw that unhinges, and it can mimic a human voice — badly. Just well enough. It calls your name from between the stones in a voice that's almost your mother's.",
+    "baseStats": {
+      "hp": 74,
+      "atk": 88,
+      "def": 72,
+      "spd": 72,
+      "spc": 58
+    },
+    "catchRate": 85,
+    "baseXp": 150,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "elder-ghoul",
+      "level": 45
+    },
+    "evolvesFrom": "gravegnaw",
+    "learnset": [
+      "dread-wail",
+      "tusk-furrow",
+      "dread-gaze",
+      "bristle-guard"
+    ]
+  },
+  "elder-ghoul": {
+    "id": "elder-ghoul",
+    "name": "Elder Ghoul",
+    "types": [
+      "Ghost",
+      "Ground"
+    ],
+    "stage": "final",
+    "line": "The Ghoul",
+    "description": "One that has eaten the dead for a hundred years and remembers them. The mimicry is perfect now. It speaks in the voices of everyone it has ever eaten, and it is always, always hungry — the dead were never enough.",
+    "baseStats": {
+      "hp": 98,
+      "atk": 112,
+      "def": 92,
+      "spd": 86,
+      "spc": 84
+    },
+    "catchRate": 40,
+    "baseXp": 218,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": "ghoul",
+    "learnset": [
+      "soul-toll",
+      "earth-rend",
+      "dread-gaze",
+      "tusk-furrow"
+    ]
+  },
+  "bonepicker": {
+    "id": "bonepicker",
+    "name": "Bonepicker",
+    "types": [
+      "Ghost",
+      "Psychic"
+    ],
+    "stage": "base",
+    "line": "The Necromancer",
+    "description": "A stooped, scrawny grave-vermin that collects bones the way a magpie collects string. Barely a threat. Barely anything.",
+    "baseStats": {
+      "hp": 34,
+      "atk": 36,
+      "def": 34,
+      "spd": 54,
+      "spc": 56
+    },
+    "catchRate": 210,
+    "baseXp": 54,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "necromancer",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "grave-chill",
+      "glamour-spark",
+      "dread-gaze",
+      "witch-trance"
+    ]
+  },
+  "necromancer": {
+    "id": "necromancer",
+    "name": "Necromancer",
+    "types": [
+      "Ghost",
+      "Psychic"
+    ],
+    "stage": "mid",
+    "line": "The Necromancer",
+    "description": "It learned what the bones were FOR. Human-shaped, but wrong the way a coat on a fencepost is wrong: grey, dried out, eyes gone the color of old milk. Every spell it learns costs it something warm.",
+    "baseStats": {
+      "hp": 60,
+      "atk": 54,
+      "def": 58,
+      "spd": 74,
+      "spc": 94
+    },
+    "catchRate": 85,
+    "baseXp": 152,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "lich",
+      "level": 45
+    },
+    "evolvesFrom": "bonepicker",
+    "learnset": [
+      "dread-wail",
+      "hex-pulse",
+      "dread-gaze",
+      "witch-trance"
+    ]
+  },
+  "lich": {
+    "id": "lich",
+    "name": "Lich",
+    "types": [
+      "Ghost",
+      "Psychic"
+    ],
+    "stage": "final",
+    "line": "The Necromancer",
+    "description": "The trade finished: a withered corpse in rotted finery whose soul lives in a sealed reliquary jar it hides and guards. Break the body and it pours itself back out of the jar. Tamers whisper that's why it fears the Seals — it knows what it is to be a soul in a container, kept by somebody else's hand.",
+    "baseStats": {
+      "hp": 88,
+      "atk": 70,
+      "def": 86,
+      "spd": 90,
+      "spc": 124
+    },
+    "catchRate": 35,
+    "baseXp": 224,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": "necromancer",
+    "learnset": [
+      "soul-toll",
+      "mind-rend",
+      "dread-gaze",
+      "hex-pulse"
+    ]
+  },
+  "revenant": {
+    "id": "revenant",
+    "name": "Revenant",
+    "types": [
+      "Ghost"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "Does not evolve; the dead don't grow. A corpse that walked back for ONE unfinished thing — a debt, a betrayal, a name it never got to say. It goes straight to the person it's owed, and when the account is settled, it lies back down. Until then, nothing stops it for long.",
+    "baseStats": {
+      "hp": 92,
+      "atk": 96,
+      "def": 86,
+      "spd": 72,
+      "spc": 80
+    },
+    "catchRate": 60,
+    "baseXp": 184,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "soul-toll",
+      "dread-wail",
+      "dread-gaze",
+      "war-charge"
+    ]
+  },
+  "driblet": {
+    "id": "driblet",
+    "name": "Driblet",
+    "types": [
+      "Water"
+    ],
+    "stage": "base",
+    "line": "The Bucket",
+    "description": "A baby kraken the size of a teacup that cannot live out of water, so its tamer carries it in a bucket. Its only move is an ink sneeze. The game knows it's useless, and says so.",
+    "baseStats": {
+      "hp": 26,
+      "atk": 16,
+      "def": 32,
+      "spd": 46,
+      "spc": 24
+    },
+    "catchRate": 255,
+    "baseXp": 22,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "kraken",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "ink-sneeze",
+      "river-mist",
+      "bristle-guard",
+      "brook-jet"
+    ]
+  },
+  "kraken": {
+    "id": "kraken",
+    "name": "Kraken",
+    "types": [
+      "Water"
+    ],
+    "stage": "final",
+    "line": "The Bucket",
+    "description": "The biggest thing in the sea, the ship-killer, the reason sailors pray. From bucket to leviathan in one evolution; the widest gap in the game.",
+    "baseStats": {
+      "hp": 102,
+      "atk": 110,
+      "def": 90,
+      "spd": 76,
+      "spc": 104
+    },
+    "catchRate": 35,
+    "baseXp": 218,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": "driblet",
+    "learnset": [
+      "abyssal-tide",
+      "chill-surge",
+      "river-mist",
+      "war-charge"
     ]
   },
   "cockerel": {
@@ -4316,6 +6675,187 @@ const SPECIES = Object.freeze({
       "hex-pulse"
     ]
   },
+  "latchling": {
+    "id": "latchling",
+    "name": "Latchling",
+    "types": [
+      "Normal"
+    ],
+    "stage": "base",
+    "line": "The Mimic",
+    "description": "A plain old storage chest that sat somewhere a hundred years and woke up hungry. As a fighter it's furniture: it can't chase anything, it just sits, and snaps at fingers that come too close. Useless.",
+    "baseStats": {
+      "hp": 42,
+      "atk": 30,
+      "def": 58,
+      "spd": 18,
+      "spc": 26
+    },
+    "catchRate": 200,
+    "baseXp": 46,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "mimic",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "lid-snap",
+      "bristle-guard",
+      "savage-howl",
+      "shoulder-bash"
+    ]
+  },
+  "mimic": {
+    "id": "mimic",
+    "name": "Mimic",
+    "types": [
+      "Normal"
+    ],
+    "stage": "mid",
+    "line": "The Mimic",
+    "description": "The classic: the lid splits into a mouth full of teeth, a tongue like a rug, little legs under the box. It has learned the great secret of its kind — everything alive eventually tries to open it.",
+    "baseStats": {
+      "hp": 72,
+      "atk": 84,
+      "def": 82,
+      "spd": 54,
+      "spc": 58
+    },
+    "catchRate": 90,
+    "baseXp": 148,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "the-hoard",
+      "level": 45
+    },
+    "evolvesFrom": "latchling",
+    "learnset": [
+      "feral-maul",
+      "shoulder-bash",
+      "savage-howl",
+      "swift-lunge"
+    ]
+  },
+  "the-hoard": {
+    "id": "the-hoard",
+    "name": "The Hoard",
+    "types": [
+      "Normal"
+    ],
+    "stage": "final",
+    "line": "The Mimic",
+    "description": "A mimic grown to the size of a strongroom. It doesn't snap at fingers anymore; it swallows men whole, and its stomach is a vault where the gear of everyone it ever ate is still stacked in the dark. Tamers don't fight it for treasure. They fight it for the inventory.",
+    "baseStats": {
+      "hp": 110,
+      "atk": 108,
+      "def": 112,
+      "spd": 62,
+      "spc": 82
+    },
+    "catchRate": 35,
+    "baseXp": 220,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": "mimic",
+    "learnset": [
+      "war-charge",
+      "feral-maul",
+      "savage-howl",
+      "swift-lunge"
+    ]
+  },
+  "wolf-pup": {
+    "id": "wolf-pup",
+    "name": "Wolf Pup",
+    "types": [
+      "Fire"
+    ],
+    "stage": "base",
+    "line": "The Marquis",
+    "description": "A gangly wolf pup with ember flecks in its fur, all appetite and ankles, howling at a moon too big for the frame. Somewhere under the fur is a marquis of hell; today there is only the howling.",
+    "baseStats": {
+      "hp": 48,
+      "atk": 58,
+      "def": 44,
+      "spd": 64,
+      "spc": 50
+    },
+    "catchRate": 150,
+    "baseXp": 68,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "wolf",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "hearth-spark",
+      "shoulder-bash",
+      "ash-cloud",
+      "savage-howl"
+    ]
+  },
+  "wolf": {
+    "id": "wolf",
+    "name": "Wolf",
+    "types": [
+      "Fire"
+    ],
+    "stage": "mid",
+    "line": "The Marquis",
+    "description": "A great grey wolf on a ridge, breath smoking, small griffin wings folded tight as secrets against its back. The wings came in before the fire did. He practices in private, where the pack can't see him hope.",
+    "baseStats": {
+      "hp": 70,
+      "atk": 84,
+      "def": 66,
+      "spd": 86,
+      "spc": 72
+    },
+    "catchRate": 75,
+    "baseXp": 152,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "marchosias",
+      "level": 45
+    },
+    "evolvesFrom": "wolf-pup",
+    "learnset": [
+      "cinder-jet",
+      "hearth-spark",
+      "ash-cloud",
+      "feral-maul"
+    ]
+  },
+  "marchosias": {
+    "id": "marchosias",
+    "name": "Marchosias",
+    "types": [
+      "Fire",
+      "Flying"
+    ],
+    "stage": "final",
+    "line": "The Marquis",
+    "description": "The marquis: griffin wings, serpent tail, fire in his breath — and in the lore, a demon who hopes to be forgiven and go home after twelve hundred years. Solid, loyal, strong. The demon who wants to be good.",
+    "baseStats": {
+      "hp": 92,
+      "atk": 108,
+      "def": 84,
+      "spd": 102,
+      "spc": 98
+    },
+    "catchRate": 35,
+    "baseXp": 222,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": "wolf",
+    "learnset": [
+      "forge-blaze",
+      "tempest-swoop",
+      "ash-cloud",
+      "gale-dive"
+    ]
+  },
   "clank": {
     "id": "clank",
     "name": "Clank",
@@ -4409,6 +6949,189 @@ const SPECIES = Object.freeze({
       "quarry-crush"
     ]
   },
+  "flutterbook": {
+    "id": "flutterbook",
+    "name": "Flutterbook",
+    "types": [
+      "Psychic",
+      "Ghost"
+    ],
+    "stage": "base",
+    "line": "The Book",
+    "description": "A little book that flies by flapping its covers, bashes into windows like a moth, and cannot be read because it will not sit still.",
+    "baseStats": {
+      "hp": 40,
+      "atk": 34,
+      "def": 42,
+      "spd": 66,
+      "spc": 68
+    },
+    "catchRate": 175,
+    "baseXp": 64,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "grimoire",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "glamour-spark",
+      "grave-chill",
+      "witch-trance",
+      "dread-gaze"
+    ]
+  },
+  "grimoire": {
+    "id": "grimoire",
+    "name": "Grimoire",
+    "types": [
+      "Psychic",
+      "Ghost"
+    ],
+    "stage": "mid",
+    "line": "The Book",
+    "description": "Heavy, chained shut, and whispering; it reads its reader back.",
+    "baseStats": {
+      "hp": 62,
+      "atk": 48,
+      "def": 68,
+      "spd": 76,
+      "spc": 94
+    },
+    "catchRate": 85,
+    "baseXp": 152,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "the-book-of-names",
+      "level": 45
+    },
+    "evolvesFrom": "flutterbook",
+    "learnset": [
+      "hex-pulse",
+      "dread-wail",
+      "witch-trance",
+      "dread-gaze"
+    ]
+  },
+  "the-book-of-names": {
+    "id": "the-book-of-names",
+    "name": "The Book of Names",
+    "types": [
+      "Psychic",
+      "Ghost"
+    ],
+    "stage": "final",
+    "line": "The Book",
+    "description": "Every tamer who ever lived is written in it, in order, and the last pages are still wet. What it does to a name written in anger, the stories refuse to say twice.",
+    "baseStats": {
+      "hp": 86,
+      "atk": 64,
+      "def": 90,
+      "spd": 94,
+      "spc": 122
+    },
+    "catchRate": 40,
+    "baseXp": 220,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": "grimoire",
+    "learnset": [
+      "mind-rend",
+      "soul-toll",
+      "witch-trance",
+      "dread-wail"
+    ]
+  },
+  "nail": {
+    "id": "nail",
+    "name": "Nail",
+    "types": [
+      "Fighting"
+    ],
+    "stage": "base",
+    "line": "The Sword",
+    "description": "A stubby little dagger that hops point-first where it wants to go and is mostly a tripping hazard.",
+    "baseStats": {
+      "hp": 42,
+      "atk": 66,
+      "def": 54,
+      "spd": 58,
+      "spc": 34
+    },
+    "catchRate": 180,
+    "baseXp": 64,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "warbrand",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "knuckle-blow",
+      "shoulder-bash",
+      "war-stance",
+      "bristle-guard"
+    ]
+  },
+  "warbrand": {
+    "id": "warbrand",
+    "name": "Warbrand",
+    "types": [
+      "Fighting"
+    ],
+    "stage": "mid",
+    "line": "The Sword",
+    "description": "A longsword that has been in wars and hums at the start of a fight like it remembers them fondly.",
+    "baseStats": {
+      "hp": 64,
+      "atk": 92,
+      "def": 74,
+      "spd": 78,
+      "spc": 50
+    },
+    "catchRate": 85,
+    "baseXp": 152,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "the-kings-answer",
+      "level": 45
+    },
+    "evolvesFrom": "nail",
+    "learnset": [
+      "iron-grapple",
+      "knuckle-blow",
+      "war-stance",
+      "feral-maul"
+    ]
+  },
+  "the-kings-answer": {
+    "id": "the-kings-answer",
+    "name": "The King's Answer",
+    "types": [
+      "Fighting"
+    ],
+    "stage": "final",
+    "line": "The Sword",
+    "description": "A named blade, the way the old swords all had names: the last argument of a kingdom that no longer exists, still sharp, still undefeated, still waiting for somebody to ask the question.",
+    "baseStats": {
+      "hp": 88,
+      "atk": 120,
+      "def": 96,
+      "spd": 102,
+      "spc": 74
+    },
+    "catchRate": 40,
+    "baseXp": 222,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": "warbrand",
+    "learnset": [
+      "timber-breaker",
+      "iron-grapple",
+      "war-stance",
+      "war-charge"
+    ]
+  },
   "gob": {
     "id": "gob",
     "name": "Gob",
@@ -4497,6 +7220,157 @@ const SPECIES = Object.freeze({
       "feral-maul",
       "savage-howl",
       "swift-lunge"
+    ]
+  },
+  "knocker": {
+    "id": "knocker",
+    "name": "Knocker",
+    "types": [
+      "Ground",
+      "Poison"
+    ],
+    "stage": "base",
+    "line": "The Kobold Line",
+    "description": "A tiny soot-covered mine-sprite who knocks on the tunnel walls. Miners live or die by listening: a knock can mean the ceiling is about to come down — or that something down there wants you to follow the sound.",
+    "baseStats": {
+      "hp": 46,
+      "atk": 58,
+      "def": 52,
+      "spd": 54,
+      "spc": 44
+    },
+    "catchRate": 190,
+    "baseXp": 64,
+    "xpCurve": "medium_fast",
+    "evolution": {
+      "to": "kobold",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "mire-clod",
+      "venom-nip",
+      "bristle-guard",
+      "miasma-cloud"
+    ]
+  },
+  "kobold": {
+    "id": "kobold",
+    "name": "Kobold",
+    "types": [
+      "Ground",
+      "Poison"
+    ],
+    "stage": "final",
+    "line": "The Kobold Line",
+    "description": "Keeper of the deep places, hoarder of shining ore, whose breath is the old poison of the mountain. Miners blamed the kobold for a beautiful ore that looked like silver and poisoned them instead: that ore was cobalt. The monster named the metal.",
+    "baseStats": {
+      "hp": 80,
+      "atk": 96,
+      "def": 86,
+      "spd": 78,
+      "spc": 76
+    },
+    "catchRate": 65,
+    "baseXp": 180,
+    "xpCurve": "medium_fast",
+    "evolution": null,
+    "evolvesFrom": "knocker",
+    "learnset": [
+      "earth-rend",
+      "plague-bite",
+      "bristle-guard",
+      "blight-fang"
+    ]
+  },
+  "goldfish": {
+    "id": "goldfish",
+    "name": "Goldfish",
+    "types": [
+      "Water"
+    ],
+    "stage": "base",
+    "line": "The Goldfish Line",
+    "description": "Just a goldfish. Bowl-sized, golden, forgetful, no use in a fight on land at all. It doesn't even get an invented name. It's a fish.",
+    "baseStats": {
+      "hp": 24,
+      "atk": 18,
+      "def": 28,
+      "spd": 54,
+      "spc": 22
+    },
+    "catchRate": 255,
+    "baseXp": 22,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "fatfish",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "bowl-flop",
+      "river-mist",
+      "bristle-guard",
+      "brook-jet"
+    ]
+  },
+  "fatfish": {
+    "id": "fatfish",
+    "name": "Fatfish",
+    "types": [
+      "Water"
+    ],
+    "stage": "mid",
+    "line": "The Goldfish Line",
+    "description": "It doesn't transform — it just gets big and fat, a round orange pond-ball too heavy for any bowl, whose one real attack is the belly slam: it flops its entire weight onto the problem. Out of water it can do exactly one thing, and the one thing works an embarrassing amount of the time.",
+    "baseStats": {
+      "hp": 86,
+      "atk": 74,
+      "def": 68,
+      "spd": 42,
+      "spc": 58
+    },
+    "catchRate": 120,
+    "baseXp": 132,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "the-golden-fish",
+      "level": 45
+    },
+    "evolvesFrom": "goldfish",
+    "learnset": [
+      "belly-slam",
+      "chill-surge",
+      "river-mist",
+      "brook-jet"
+    ]
+  },
+  "the-golden-fish": {
+    "id": "the-golden-fish",
+    "name": "The Golden Fish",
+    "types": [
+      "Water"
+    ],
+    "stage": "final",
+    "line": "The Goldfish Line",
+    "description": "The third stage is not a metaphor: its scales turn to literal gold. A living fortune that swims — impossibly heavy, sinking like a stone and swimming anyway, hunted by everyone who has ever heard of it. And the belly slam is now a quarter-ton of gold arriving at speed. Where the Kraken line pays in size, this line pays in value: the joke fish becomes treasure.",
+    "baseStats": {
+      "hp": 108,
+      "atk": 104,
+      "def": 106,
+      "spd": 62,
+      "spc": 96
+    },
+    "catchRate": 35,
+    "baseXp": 216,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": "fatfish",
+    "learnset": [
+      "belly-slam",
+      "abyssal-tide",
+      "chill-surge",
+      "river-mist"
     ]
   },
   "pip": {
@@ -4954,6 +7828,92 @@ const SPECIES = Object.freeze({
       "dread-wail"
     ]
   },
+  "yuki-onna": {
+    "id": "yuki-onna",
+    "name": "Yuki-onna",
+    "types": [
+      "Ice",
+      "Ghost"
+    ],
+    "stage": "final",
+    "line": "The Snow Woman",
+    "description": "The snow woman, beautiful and fatal in the blizzard, drifting barefoot over drifts she does not sink into. Travellers follow her voice out of the storm's heart and are found in spring, if they are found.",
+    "baseStats": {
+      "hp": 80,
+      "atk": 68,
+      "def": 72,
+      "spd": 98,
+      "spc": 112
+    },
+    "catchRate": 50,
+    "baseXp": 192,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": "snow-child",
+    "learnset": [
+      "winter-wrath",
+      "soul-toll",
+      "black-rime",
+      "dread-wail"
+    ]
+  },
+  "selkie": {
+    "id": "selkie",
+    "name": "Selkie",
+    "types": [
+      "Water"
+    ],
+    "stage": "final",
+    "line": "The Selkie",
+    "description": "The seal-folk grown: a swimmer who sheds her seal skin to walk on land, and hides it under a stone against the day the shore asks too much of her. She watches the shore the way the shore watches her.",
+    "baseStats": {
+      "hp": 86,
+      "atk": 74,
+      "def": 78,
+      "spd": 86,
+      "spc": 96
+    },
+    "catchRate": 65,
+    "baseXp": 178,
+    "xpCurve": "medium_fast",
+    "evolution": null,
+    "evolvesFrom": "sleek-pup",
+    "learnset": [
+      "abyssal-tide",
+      "chill-surge",
+      "river-mist",
+      "war-charge"
+    ]
+  },
+  "chimera": {
+    "id": "chimera",
+    "name": "Chimera",
+    "types": [
+      "Fire",
+      "Poison"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "The fire-breathing composite: lion, goat, and serpent in one body, and none of the three in charge for long. Three tempers, and a set of teeth for each.",
+    "baseStats": {
+      "hp": 90,
+      "atk": 104,
+      "def": 82,
+      "spd": 92,
+      "spc": 100
+    },
+    "catchRate": 45,
+    "baseXp": 206,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "forge-blaze",
+      "plague-bite",
+      "ash-cloud",
+      "blight-fang"
+    ]
+  },
   "will-o-the-wisp": {
     "id": "will-o-the-wisp",
     "name": "Will-o'-the-Wisp",
@@ -4981,6 +7941,156 @@ const SPECIES = Object.freeze({
       "storm-brand",
       "dread-gaze",
       "fen-bolt"
+    ]
+  },
+  "snow-child": {
+    "id": "snow-child",
+    "name": "Snow Child",
+    "types": [
+      "Ice",
+      "Ghost"
+    ],
+    "stage": "base",
+    "line": "The Snow Woman",
+    "description": "A pale child standing barefoot in deep snow at the crossroads, leaving no footprints, holding a traveller's lost glove. She returns what the snow takes. The villages do not discuss the arithmetic.",
+    "baseStats": {
+      "hp": 46,
+      "atk": 42,
+      "def": 44,
+      "spd": 62,
+      "spc": 68
+    },
+    "catchRate": 160,
+    "baseXp": 66,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "yuki-onna",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "frost-shard",
+      "grave-chill",
+      "black-rime",
+      "dread-gaze"
+    ]
+  },
+  "sleek-pup": {
+    "id": "sleek-pup",
+    "name": "Sleek Pup",
+    "types": [
+      "Water"
+    ],
+    "stage": "base",
+    "line": "The Selkie",
+    "description": "A seal pup on a grey shore with eyes like a person who has heard the joke before. Somewhere under a stone is a skin that fits it better.",
+    "baseStats": {
+      "hp": 52,
+      "atk": 46,
+      "def": 50,
+      "spd": 54,
+      "spc": 56
+    },
+    "catchRate": 180,
+    "baseXp": 64,
+    "xpCurve": "medium_fast",
+    "evolution": {
+      "to": "selkie",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "brook-jet",
+      "shoulder-bash",
+      "river-mist",
+      "bristle-guard"
+    ]
+  },
+  "jack-frost": {
+    "id": "jack-frost",
+    "name": "Jack Frost",
+    "types": [
+      "Ice"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "A spindly frost-sprite who paints ferns of ice on cottage windows, tongue out in concentration, gold rime on his fingers. He signs every window in winter and bites every nose he can reach.",
+    "baseStats": {
+      "hp": 70,
+      "atk": 68,
+      "def": 66,
+      "spd": 102,
+      "spc": 98
+    },
+    "catchRate": 65,
+    "baseXp": 176,
+    "xpCurve": "medium_fast",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "winter-wrath",
+      "hoarfrost-gale",
+      "black-rime",
+      "war-charge"
+    ]
+  },
+  "bull-calf": {
+    "id": "bull-calf",
+    "name": "Bull Calf",
+    "types": [
+      "Fighting"
+    ],
+    "stage": "base",
+    "line": "The Bull of the Maze",
+    "description": "A broad-headed calf in a stone corridor that is clearly a maze, looking for the middle of it with real commitment. Somewhere in the middle is the rest of him. He can hear it stamping. So can you.",
+    "baseStats": {
+      "hp": 54,
+      "atk": 68,
+      "def": 58,
+      "spd": 50,
+      "spc": 34
+    },
+    "catchRate": 160,
+    "baseXp": 70,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "minotaur",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "knuckle-blow",
+      "shoulder-bash",
+      "war-stance",
+      "bristle-guard"
+    ]
+  },
+  "minotaur": {
+    "id": "minotaur",
+    "name": "Minotaur",
+    "types": [
+      "Fighting"
+    ],
+    "stage": "final",
+    "line": "The Bull of the Maze",
+    "description": "A bull-headed giant standing in the heart of the labyrinth, one hand flat against the wall, listening for visitors. He did not build the maze and he cannot leave it; he has made his peace with being the reason for it.",
+    "baseStats": {
+      "hp": 96,
+      "atk": 116,
+      "def": 94,
+      "spd": 78,
+      "spc": 64
+    },
+    "catchRate": 45,
+    "baseXp": 204,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": "bull-calf",
+    "learnset": [
+      "timber-breaker",
+      "iron-grapple",
+      "war-stance",
+      "war-charge"
     ]
   },
   "trollkin": {
@@ -5044,6 +8154,93 @@ const SPECIES = Object.freeze({
       "tusk-furrow"
     ]
   },
+  "ogre": {
+    "id": "ogre",
+    "name": "Ogre",
+    "types": [
+      "Fighting"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "A huge ogre in a miller's stolen coat, counting his seven-league boots by the fire, lips moving. He is not stupid; he is slow in the specific way a landslide is slow, and with the same negotiating position.",
+    "baseStats": {
+      "hp": 108,
+      "atk": 114,
+      "def": 92,
+      "spd": 58,
+      "spc": 64
+    },
+    "catchRate": 50,
+    "baseXp": 196,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "timber-breaker",
+      "iron-grapple",
+      "war-stance",
+      "war-charge"
+    ]
+  },
+  "crownlet": {
+    "id": "crownlet",
+    "name": "Crownlet",
+    "types": [
+      "Poison"
+    ],
+    "stage": "base",
+    "line": "The King of Serpents",
+    "description": "A tiny crested serpent no longer than a finger, wearing its crown of gold skin, asleep on a dunghill throne. Hatched from a rooster's egg, crowned at birth, king of almost nothing yet. The dunghill is a start.",
+    "baseStats": {
+      "hp": 44,
+      "atk": 58,
+      "def": 46,
+      "spd": 60,
+      "spc": 54
+    },
+    "catchRate": 160,
+    "baseXp": 66,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "basilisk",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "venom-nip",
+      "shoulder-bash",
+      "miasma-cloud",
+      "savage-howl"
+    ]
+  },
+  "basilisk": {
+    "id": "basilisk",
+    "name": "Basilisk",
+    "types": [
+      "Poison"
+    ],
+    "stage": "final",
+    "line": "The King of Serpents",
+    "description": "The king of serpents in full: crested, gold-crowned, coils raising dust, every plant withered in a circle around it. Its gaze kills, its breath kills, and its crowing kills. Look at it in a mirror, like everyone sensible.",
+    "baseStats": {
+      "hp": 86,
+      "atk": 102,
+      "def": 84,
+      "spd": 88,
+      "spc": 98
+    },
+    "catchRate": 45,
+    "baseXp": 202,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": "crownlet",
+    "learnset": [
+      "plague-bite",
+      "blight-fang",
+      "miasma-cloud",
+      "war-charge"
+    ]
+  },
   "fen-serpent": {
     "id": "fen-serpent",
     "name": "Fen Serpent",
@@ -5104,6 +8301,183 @@ const SPECIES = Object.freeze({
       "war-charge"
     ]
   },
+  "manticore": {
+    "id": "manticore",
+    "name": "Manticore",
+    "types": [
+      "Poison",
+      "Flying"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "A man's face on a lion's body, a scorpion's tail full of spines, smiling with three rows of teeth. It has a man's face so it can ask you questions. It asks beautifully, and the tail answers first.",
+    "baseStats": {
+      "hp": 88,
+      "atk": 106,
+      "def": 82,
+      "spd": 94,
+      "spc": 88
+    },
+    "catchRate": 45,
+    "baseXp": 204,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "plague-bite",
+      "tempest-swoop",
+      "miasma-cloud",
+      "gale-dive"
+    ]
+  },
+  "eaglet": {
+    "id": "eaglet",
+    "name": "Eaglet",
+    "types": [
+      "Flying"
+    ],
+    "stage": "base",
+    "line": "The Griffin",
+    "description": "A fluffy eagle chick with the beginnings of lion paws, sitting on a hoard of stolen spoons. Half eagle, half lion, all magpie. The spoons are a beginning; gold is a habit it grows into.",
+    "baseStats": {
+      "hp": 48,
+      "atk": 58,
+      "def": 46,
+      "spd": 62,
+      "spc": 44
+    },
+    "catchRate": 160,
+    "baseXp": 68,
+    "xpCurve": "medium_slow",
+    "evolution": {
+      "to": "griffin",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "talon-rake",
+      "shoulder-bash",
+      "shrill-screech",
+      "swift-lunge"
+    ]
+  },
+  "griffin": {
+    "id": "griffin",
+    "name": "Griffin",
+    "types": [
+      "Flying"
+    ],
+    "stage": "final",
+    "line": "The Griffin",
+    "description": "A full griffin on a crag above a treasure road, eagle head and lion body, wings mantled. It guards gold it cannot spend from men who cannot fly. Both parties consider this a fair and ancient arrangement.",
+    "baseStats": {
+      "hp": 86,
+      "atk": 102,
+      "def": 82,
+      "spd": 98,
+      "spc": 76
+    },
+    "catchRate": 50,
+    "baseXp": 192,
+    "xpCurve": "medium_slow",
+    "evolution": null,
+    "evolvesFrom": "eaglet",
+    "learnset": [
+      "tempest-swoop",
+      "gale-dive",
+      "shrill-screech",
+      "war-charge"
+    ]
+  },
+  "sphinx": {
+    "id": "sphinx",
+    "name": "Sphinx",
+    "types": [
+      "Psychic"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "A lion-bodied sphinx with a woman's face at a crossroads, one paw on the traveller's road, asking. She asks one riddle, and the toll for a wrong answer is everything. The riddle is fair. That is the worst part.",
+    "baseStats": {
+      "hp": 92,
+      "atk": 84,
+      "def": 86,
+      "spd": 88,
+      "spc": 116
+    },
+    "catchRate": 45,
+    "baseXp": 208,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "mind-rend",
+      "hex-pulse",
+      "witch-trance",
+      "war-charge"
+    ]
+  },
+  "winglet": {
+    "id": "winglet",
+    "name": "Winglet",
+    "types": [
+      "Dragon",
+      "Flying"
+    ],
+    "stage": "base",
+    "line": "The Wyvern",
+    "description": "A two-legged baby wyvern with wings too big for it, tripping over its own tail-barbs. Two legs, two wings, one stinging tail, and opinions about all three.",
+    "baseStats": {
+      "hp": 48,
+      "atk": 60,
+      "def": 48,
+      "spd": 64,
+      "spc": 54
+    },
+    "catchRate": 120,
+    "baseXp": 72,
+    "xpCurve": "slow",
+    "evolution": {
+      "to": "wyvern",
+      "level": 15
+    },
+    "evolvesFrom": null,
+    "learnset": [
+      "drake-breath",
+      "talon-rake",
+      "wyrm-glare",
+      "shrill-screech"
+    ]
+  },
+  "wyvern": {
+    "id": "wyvern",
+    "name": "Wyvern",
+    "types": [
+      "Dragon",
+      "Flying"
+    ],
+    "stage": "final",
+    "line": "The Wyvern",
+    "description": "A full wyvern in the heraldic manner, wings spread, tail barb in gold. Not a dragon — and it will sting the distinction into anyone who makes it. Four limbs is the whole law, and it enforces it personally.",
+    "baseStats": {
+      "hp": 86,
+      "atk": 104,
+      "def": 82,
+      "spd": 100,
+      "spc": 90
+    },
+    "catchRate": 45,
+    "baseXp": 202,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": "winglet",
+    "learnset": [
+      "ancient-fire",
+      "tempest-swoop",
+      "wyrm-glare",
+      "gale-dive"
+    ]
+  },
   "nuckelavee": {
     "id": "nuckelavee",
     "name": "Nuckelavee",
@@ -5131,6 +8505,119 @@ const SPECIES = Object.freeze({
       "abyssal-tide",
       "miasma-cloud",
       "chill-surge"
+    ]
+  },
+  "redcap": {
+    "id": "redcap",
+    "name": "Redcap",
+    "types": [
+      "Fighting"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "A goblin-kin border reiver with an iron pikestaff, dipping his cap in a pool he does not discuss. He dyes his cap in the only dye his trade provides; if it ever dries out, so does he. He is very motivated.",
+    "baseStats": {
+      "hp": 78,
+      "atk": 102,
+      "def": 74,
+      "spd": 96,
+      "spc": 64
+    },
+    "catchRate": 60,
+    "baseXp": 184,
+    "xpCurve": "medium_fast",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "timber-breaker",
+      "iron-grapple",
+      "war-stance",
+      "war-charge"
+    ]
+  },
+  "leviathan": {
+    "id": "leviathan",
+    "name": "Leviathan",
+    "types": [
+      "Water"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "A sea-serpent of impossible length coiling through a storm, ships in the distance sailing the other way. The Kraken is the biggest thing in the sea; the Leviathan is why the sea is big. The difference is measured in fleets.",
+    "baseStats": {
+      "hp": 116,
+      "atk": 104,
+      "def": 96,
+      "spd": 88,
+      "spc": 116
+    },
+    "catchRate": 20,
+    "baseXp": 236,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "abyssal-tide",
+      "chill-surge",
+      "river-mist",
+      "war-charge"
+    ]
+  },
+  "behemoth": {
+    "id": "behemoth",
+    "name": "Behemoth",
+    "types": [
+      "Ground"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "A land-beast like a living hill with cedars for ribs, standing in a river that parts around its legs. He eats grass like an ox and moves like a county; the rivers apologize to him and the hills make room.",
+    "baseStats": {
+      "hp": 122,
+      "atk": 118,
+      "def": 114,
+      "spd": 64,
+      "spc": 96
+    },
+    "catchRate": 20,
+    "baseXp": 238,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "earth-rend",
+      "tusk-furrow",
+      "bristle-guard",
+      "war-charge"
+    ]
+  },
+  "lindworm": {
+    "id": "lindworm",
+    "name": "Lindworm",
+    "types": [
+      "Dragon",
+      "Ground"
+    ],
+    "stage": "standalone",
+    "line": null,
+    "description": "A wingless, two-armed lindworm coiled around a linden tree, watching a prince's procession pass below. A prince in worm's skin, in the oldest telling, waiting on a kiss and a wedding. The realm has been putting it off for centuries.",
+    "baseStats": {
+      "hp": 98,
+      "atk": 108,
+      "def": 96,
+      "spd": 74,
+      "spc": 92
+    },
+    "catchRate": 45,
+    "baseXp": 206,
+    "xpCurve": "slow",
+    "evolution": null,
+    "evolvesFrom": null,
+    "learnset": [
+      "ancient-fire",
+      "earth-rend",
+      "wyrm-glare",
+      "tusk-furrow"
     ]
   }
 });
@@ -5183,9 +8670,28 @@ __exports.STARTER_IDS = STARTER_IDS;
 __exports.Z1_SPECIES_IDS = Z1_SPECIES_IDS;
 __exports.Z2_SPECIES_IDS = Z2_SPECIES_IDS;
 __exports.Z3_SPECIES_IDS = Z3_SPECIES_IDS;
+__exports.Z4_SPECIES_IDS = Z4_SPECIES_IDS;
+__exports.Z5_SPECIES_IDS = Z5_SPECIES_IDS;
+__exports.Z6_SPECIES_IDS = Z6_SPECIES_IDS;
+__exports.Z7_SPECIES_IDS = Z7_SPECIES_IDS;
+__exports.Z8_SPECIES_IDS = Z8_SPECIES_IDS;
+__exports.Z9_SPECIES_IDS = Z9_SPECIES_IDS;
+__exports.Z10_SPECIES_IDS = Z10_SPECIES_IDS;
+__exports.Z11_SPECIES_IDS = Z11_SPECIES_IDS;
+__exports.Z12_SPECIES_IDS = Z12_SPECIES_IDS;
 __exports.WARDEN_ROCK_IDS = WARDEN_ROCK_IDS;
 __exports.WARDEN_MARSHGATE_IDS = WARDEN_MARSHGATE_IDS;
 __exports.WARDEN_THORNBURY_IDS = WARDEN_THORNBURY_IDS;
+__exports.WARDEN_GULLHAVEN_IDS = WARDEN_GULLHAVEN_IDS;
+__exports.WARDEN_IRONHOLT_IDS = WARDEN_IRONHOLT_IDS;
+__exports.WARDEN_BARROWGATE_IDS = WARDEN_BARROWGATE_IDS;
+__exports.WARDEN_FROSTMERE_IDS = WARDEN_FROSTMERE_IDS;
+__exports.WARDEN_KINGSREACH_IDS = WARDEN_KINGSREACH_IDS;
+__exports.COURT_FIRE_IDS = COURT_FIRE_IDS;
+__exports.COURT_FIGHTING_IDS = COURT_FIGHTING_IDS;
+__exports.COURT_PSYCHIC_IDS = COURT_PSYCHIC_IDS;
+__exports.COURT_POISON_IDS = COURT_POISON_IDS;
+__exports.HIGH_TAMER_IDS = HIGH_TAMER_IDS;
 __exports.SPECIES = SPECIES;
 __exports.SPECIES_LIST = SPECIES_LIST;
 __exports.getSpecies = getSpecies;
@@ -5198,109 +8704,128 @@ __define("engine/index.js", function (__exports, __require, __dynImport) {
 // SEALBOUND — Chunk 1 (Engine) public entry point.
 // Pure ES module, zero dependencies, UI-free, browser- and Node-safe.
 
-const __re105 = __require("engine/data.js");
-__exports.SLICE_META = __re105.SLICE_META;
-__exports.STARTER_IDS = __re105.STARTER_IDS;
-__exports.Z1_SPECIES_IDS = __re105.Z1_SPECIES_IDS;
-__exports.Z2_SPECIES_IDS = __re105.Z2_SPECIES_IDS;
-__exports.Z3_SPECIES_IDS = __re105.Z3_SPECIES_IDS;
-__exports.WARDEN_ROCK_IDS = __re105.WARDEN_ROCK_IDS;
-__exports.WARDEN_MARSHGATE_IDS = __re105.WARDEN_MARSHGATE_IDS;
-__exports.WARDEN_THORNBURY_IDS = __re105.WARDEN_THORNBURY_IDS;
-__exports.SPECIES = __re105.SPECIES;
-__exports.SPECIES_LIST = __re105.SPECIES_LIST;
-__exports.getSpecies = __re105.getSpecies;
-__exports.getSpeciesByName = __re105.getSpeciesByName;
-__exports.getSpeciesMoves = __re105.getSpeciesMoves;
+const __re205 = __require("engine/data.js");
+__exports.SLICE_META = __re205.SLICE_META;
+__exports.STARTER_IDS = __re205.STARTER_IDS;
+__exports.Z1_SPECIES_IDS = __re205.Z1_SPECIES_IDS;
+__exports.Z2_SPECIES_IDS = __re205.Z2_SPECIES_IDS;
+__exports.Z3_SPECIES_IDS = __re205.Z3_SPECIES_IDS;
+__exports.Z4_SPECIES_IDS = __re205.Z4_SPECIES_IDS;
+__exports.Z5_SPECIES_IDS = __re205.Z5_SPECIES_IDS;
+__exports.Z6_SPECIES_IDS = __re205.Z6_SPECIES_IDS;
+__exports.Z7_SPECIES_IDS = __re205.Z7_SPECIES_IDS;
+__exports.Z8_SPECIES_IDS = __re205.Z8_SPECIES_IDS;
+__exports.Z9_SPECIES_IDS = __re205.Z9_SPECIES_IDS;
+__exports.Z10_SPECIES_IDS = __re205.Z10_SPECIES_IDS;
+__exports.Z11_SPECIES_IDS = __re205.Z11_SPECIES_IDS;
+__exports.Z12_SPECIES_IDS = __re205.Z12_SPECIES_IDS;
+__exports.WARDEN_ROCK_IDS = __re205.WARDEN_ROCK_IDS;
+__exports.WARDEN_MARSHGATE_IDS = __re205.WARDEN_MARSHGATE_IDS;
+__exports.WARDEN_THORNBURY_IDS = __re205.WARDEN_THORNBURY_IDS;
+__exports.WARDEN_GULLHAVEN_IDS = __re205.WARDEN_GULLHAVEN_IDS;
+__exports.WARDEN_IRONHOLT_IDS = __re205.WARDEN_IRONHOLT_IDS;
+__exports.WARDEN_BARROWGATE_IDS = __re205.WARDEN_BARROWGATE_IDS;
+__exports.WARDEN_FROSTMERE_IDS = __re205.WARDEN_FROSTMERE_IDS;
+__exports.WARDEN_KINGSREACH_IDS = __re205.WARDEN_KINGSREACH_IDS;
+__exports.COURT_FIRE_IDS = __re205.COURT_FIRE_IDS;
+__exports.COURT_FIGHTING_IDS = __re205.COURT_FIGHTING_IDS;
+__exports.COURT_PSYCHIC_IDS = __re205.COURT_PSYCHIC_IDS;
+__exports.COURT_POISON_IDS = __re205.COURT_POISON_IDS;
+__exports.HIGH_TAMER_IDS = __re205.HIGH_TAMER_IDS;
+__exports.SPECIES = __re205.SPECIES;
+__exports.SPECIES_LIST = __re205.SPECIES_LIST;
+__exports.getSpecies = __re205.getSpecies;
+__exports.getSpeciesByName = __re205.getSpeciesByName;
+__exports.getSpeciesMoves = __re205.getSpeciesMoves;
 
-const __re106 = __require("engine/moves.js");
-__exports.SPECIAL_TYPES = __re106.SPECIAL_TYPES;
-__exports.MOVES = __re106.MOVES;
-__exports.deriveLearnsetForSpecies = __re106.deriveLearnsetForSpecies;
-__exports.getMove = __re106.getMove;
-__exports.listMoves = __re106.listMoves;
+const __re206 = __require("engine/moves.js");
+__exports.SPECIAL_TYPES = __re206.SPECIAL_TYPES;
+__exports.MOVES = __re206.MOVES;
+__exports.deriveLearnsetForSpecies = __re206.deriveLearnsetForSpecies;
+__exports.getMove = __re206.getMove;
+__exports.listMoves = __re206.listMoves;
 
-const __re107 = __require("engine/math.js");
-__exports.MIN_LEVEL = __re107.MIN_LEVEL;
-__exports.MAX_LEVEL = __re107.MAX_LEVEL;
-__exports.XP_CURVES = __re107.XP_CURVES;
-__exports.xpForLevel = __re107.xpForLevel;
-__exports.levelFromXp = __re107.levelFromXp;
-__exports.xpToNextLevel = __re107.xpToNextLevel;
-__exports.calculateXpYield = __re107.calculateXpYield;
-__exports.calcStat = __re107.calcStat;
-__exports.calcHp = __re107.calcHp;
-__exports.calcStats = __re107.calcStats;
-__exports.getStats = __re107.getStats;
-__exports.getMaxHp = __re107.getMaxHp;
-__exports.canEvolve = __re107.canEvolve;
-__exports.getPendingEvolution = __re107.getPendingEvolution;
-__exports.getEvolutionTarget = __re107.getEvolutionTarget;
-__exports.evolveMonster = __re107.evolveMonster;
-__exports.gainXp = __re107.gainXp;
-__exports.awardXp = __re107.awardXp;
+const __re207 = __require("engine/math.js");
+__exports.MIN_LEVEL = __re207.MIN_LEVEL;
+__exports.MAX_LEVEL = __re207.MAX_LEVEL;
+__exports.XP_CURVES = __re207.XP_CURVES;
+__exports.xpForLevel = __re207.xpForLevel;
+__exports.levelFromXp = __re207.levelFromXp;
+__exports.xpToNextLevel = __re207.xpToNextLevel;
+__exports.calculateXpYield = __re207.calculateXpYield;
+__exports.calcStat = __re207.calcStat;
+__exports.calcHp = __re207.calcHp;
+__exports.calcStats = __re207.calcStats;
+__exports.getStats = __re207.getStats;
+__exports.getMaxHp = __re207.getMaxHp;
+__exports.canEvolve = __re207.canEvolve;
+__exports.getPendingEvolution = __re207.getPendingEvolution;
+__exports.getEvolutionTarget = __re207.getEvolutionTarget;
+__exports.evolveMonster = __re207.evolveMonster;
+__exports.gainXp = __re207.gainXp;
+__exports.awardXp = __re207.awardXp;
 
-const __re108 = __require("engine/state.js");
-__exports.MAX_PARTY_SIZE = __re108.MAX_PARTY_SIZE;
-__exports.DEFAULT_PLAYER_NAME = __re108.DEFAULT_PLAYER_NAME;
-__exports.DEFAULT_LOCATION = __re108.DEFAULT_LOCATION;
-__exports.MAX_NICKNAME_LENGTH = __re108.MAX_NICKNAME_LENGTH;
-__exports.normalizeNickname = __re108.normalizeNickname;
-__exports.getDisplayName = __re108.getDisplayName;
-__exports.SEAL_TIERS = __re108.SEAL_TIERS;
-__exports.VALID_STATUSES = __re108.VALID_STATUSES;
-__exports.createMonsterInstance = __re108.createMonsterInstance;
-__exports.createMonster = __re108.createMonster;
-__exports.createInitialState = __re108.createInitialState;
-__exports.createState = __re108.createState;
-__exports.validateMonster = __re108.validateMonster;
-__exports.validateState = __re108.validateState;
-__exports.cloneState = __re108.cloneState;
-__exports.markSeen = __re108.markSeen;
-__exports.markSealed = __re108.markSealed;
-__exports.addMonster = __re108.addMonster;
-__exports.healMonster = __re108.healMonster;
-__exports.healParty = __re108.healParty;
-__exports.getMovesForMonster = __re108.getMovesForMonster;
-__exports.getMoves = __re108.getMoves;
-__exports.getMovesForSpecies = __re108.getMovesForSpecies;
-__exports.listAllSpecies = __re108.listAllSpecies;
+const __re208 = __require("engine/state.js");
+__exports.MAX_PARTY_SIZE = __re208.MAX_PARTY_SIZE;
+__exports.DEFAULT_PLAYER_NAME = __re208.DEFAULT_PLAYER_NAME;
+__exports.DEFAULT_LOCATION = __re208.DEFAULT_LOCATION;
+__exports.MAX_NICKNAME_LENGTH = __re208.MAX_NICKNAME_LENGTH;
+__exports.normalizeNickname = __re208.normalizeNickname;
+__exports.getDisplayName = __re208.getDisplayName;
+__exports.SEAL_TIERS = __re208.SEAL_TIERS;
+__exports.VALID_STATUSES = __re208.VALID_STATUSES;
+__exports.createMonsterInstance = __re208.createMonsterInstance;
+__exports.createMonster = __re208.createMonster;
+__exports.createInitialState = __re208.createInitialState;
+__exports.createState = __re208.createState;
+__exports.validateMonster = __re208.validateMonster;
+__exports.validateState = __re208.validateState;
+__exports.cloneState = __re208.cloneState;
+__exports.markSeen = __re208.markSeen;
+__exports.markSealed = __re208.markSealed;
+__exports.addMonster = __re208.addMonster;
+__exports.healMonster = __re208.healMonster;
+__exports.healParty = __re208.healParty;
+__exports.getMovesForMonster = __re208.getMovesForMonster;
+__exports.getMoves = __re208.getMoves;
+__exports.getMovesForSpecies = __re208.getMovesForSpecies;
+__exports.listAllSpecies = __re208.listAllSpecies;
 
-const __re109 = __require("engine/storage.js");
-__exports.SAVE_KEY = __re109.SAVE_KEY;
-__exports.DEFAULT_SAVE_KEY = __re109.DEFAULT_SAVE_KEY;
-__exports.SAVE_VERSION = __re109.SAVE_VERSION;
-__exports.createMemoryStorage = __re109.createMemoryStorage;
-__exports.resolveStorage = __re109.resolveStorage;
-__exports.serializeState = __re109.serializeState;
-__exports.deserializeState = __re109.deserializeState;
-__exports.saveGame = __re109.saveGame;
-__exports.loadGame = __re109.loadGame;
-__exports.saveState = __re109.saveState;
-__exports.loadState = __re109.loadState;
-__exports.hasSave = __re109.hasSave;
-__exports.deleteSave = __re109.deleteSave;
-__exports.clearSave = __re109.clearSave;
-__exports.resetFallbackStorage = __re109.resetFallbackStorage;
+const __re209 = __require("engine/storage.js");
+__exports.SAVE_KEY = __re209.SAVE_KEY;
+__exports.DEFAULT_SAVE_KEY = __re209.DEFAULT_SAVE_KEY;
+__exports.SAVE_VERSION = __re209.SAVE_VERSION;
+__exports.createMemoryStorage = __re209.createMemoryStorage;
+__exports.resolveStorage = __re209.resolveStorage;
+__exports.serializeState = __re209.serializeState;
+__exports.deserializeState = __re209.deserializeState;
+__exports.saveGame = __re209.saveGame;
+__exports.loadGame = __re209.loadGame;
+__exports.saveState = __re209.saveState;
+__exports.loadState = __re209.loadState;
+__exports.hasSave = __re209.hasSave;
+__exports.deleteSave = __re209.deleteSave;
+__exports.clearSave = __re209.clearSave;
+__exports.resetFallbackStorage = __re209.resetFallbackStorage;
 
-const __re110 = __require("engine/rng.js");
-__exports.createRng = __re110.createRng;
+const __re210 = __require("engine/rng.js");
+__exports.createRng = __re210.createRng;
 
-const __re111 = __require("engine/narration.js");
-__exports.formatSentence = __re111.formatSentence;
-__exports.createNarrationEvent = __re111.createNarrationEvent;
-__exports.narrationEvent = __re111.narrationEvent;
-__exports.createNarrationBus = __re111.createNarrationBus;
-__exports.narrateXpGain = __re111.narrateXpGain;
-__exports.narrateLevelUp = __re111.narrateLevelUp;
-__exports.narrateEvolution = __re111.narrateEvolution;
-__exports.narratePartyAdd = __re111.narratePartyAdd;
-__exports.narrateStorageAdd = __re111.narrateStorageAdd;
-__exports.narrateBestiaryEntry = __re111.narrateBestiaryEntry;
-__exports.narrateHealParty = __re111.narrateHealParty;
-__exports.narrateSaveSuccess = __re111.narrateSaveSuccess;
-__exports.narrateLoadSuccess = __re111.narrateLoadSuccess;
-__exports.narrateLoadEmpty = __re111.narrateLoadEmpty;
+const __re211 = __require("engine/narration.js");
+__exports.formatSentence = __re211.formatSentence;
+__exports.createNarrationEvent = __re211.createNarrationEvent;
+__exports.narrationEvent = __re211.narrationEvent;
+__exports.createNarrationBus = __re211.createNarrationBus;
+__exports.narrateXpGain = __re211.narrateXpGain;
+__exports.narrateLevelUp = __re211.narrateLevelUp;
+__exports.narrateEvolution = __re211.narrateEvolution;
+__exports.narratePartyAdd = __re211.narratePartyAdd;
+__exports.narrateStorageAdd = __re211.narrateStorageAdd;
+__exports.narrateBestiaryEntry = __re211.narrateBestiaryEntry;
+__exports.narrateHealParty = __re211.narrateHealParty;
+__exports.narrateSaveSuccess = __re211.narrateSaveSuccess;
+__exports.narrateLoadSuccess = __re211.narrateLoadSuccess;
+__exports.narrateLoadEmpty = __re211.narrateLoadEmpty;
 
 });
 
@@ -6262,6 +9787,129 @@ const MOVES = Object.freeze({
     accuracy: 85,
     effect: Object.freeze({ kind: 'status', status: 'paralysis', chance: 1 }),
   }),
+
+  // Ice
+  'frost-shard': Object.freeze({
+    id: 'frost-shard',
+    name: 'Frost Shard',
+    type: 'Ice',
+    category: 'special',
+    power: 40,
+    accuracy: 100,
+    effect: Object.freeze({ kind: 'status', status: 'freeze', chance: 0.1 }),
+  }),
+  'hoarfrost-gale': Object.freeze({
+    id: 'hoarfrost-gale',
+    name: 'Hoarfrost Gale',
+    type: 'Ice',
+    category: 'special',
+    power: 65,
+    accuracy: 95,
+    effect: Object.freeze({ kind: 'status', status: 'freeze', chance: 0.1 }),
+  }),
+  'winter-wrath': Object.freeze({
+    id: 'winter-wrath',
+    name: 'Winter Wrath',
+    type: 'Ice',
+    category: 'special',
+    power: 95,
+    accuracy: 90,
+    effect: Object.freeze({ kind: 'status', status: 'freeze', chance: 0.15 }),
+  }),
+  'black-rime': Object.freeze({
+    id: 'black-rime',
+    name: 'Black Rime',
+    type: 'Ice',
+    category: 'status',
+    power: 0,
+    accuracy: 75,
+    effect: Object.freeze({ kind: 'status', status: 'freeze', chance: 1 }),
+  }),
+  'sleet-veil': Object.freeze({
+    id: 'sleet-veil',
+    name: 'Sleet Veil',
+    type: 'Ice',
+    category: 'status',
+    power: 0,
+    accuracy: 100,
+    effect: Object.freeze({ kind: 'stat', stat: 'def', stages: 1, target: 'self', chance: 1 }),
+  }),
+
+  // Dragon
+  'drake-breath': Object.freeze({
+    id: 'drake-breath',
+    name: 'Drake Breath',
+    type: 'Dragon',
+    category: 'special',
+    power: 40,
+    accuracy: 100,
+    effect: null,
+  }),
+  'wyrm-flame': Object.freeze({
+    id: 'wyrm-flame',
+    name: 'Wyrm Flame',
+    type: 'Dragon',
+    category: 'special',
+    power: 65,
+    accuracy: 95,
+    effect: null,
+  }),
+  'ancient-fire': Object.freeze({
+    id: 'ancient-fire',
+    name: 'Ancient Fire',
+    type: 'Dragon',
+    category: 'special',
+    power: 95,
+    accuracy: 90,
+    effect: null,
+  }),
+  'wyrm-glare': Object.freeze({
+    id: 'wyrm-glare',
+    name: 'Wyrm Glare',
+    type: 'Dragon',
+    category: 'status',
+    power: 0,
+    accuracy: 85,
+    effect: Object.freeze({ kind: 'status', status: 'paralysis', chance: 1 }),
+  }),
+
+  // Signature folklore moves (Magikarp-class joke bases & payoffs)
+  'ink-sneeze': Object.freeze({
+    id: 'ink-sneeze',
+    name: 'Ink Sneeze',
+    type: 'Water',
+    category: 'status',
+    power: 0,
+    accuracy: 100,
+    effect: Object.freeze({ kind: 'none' }),
+  }),
+  'bowl-flop': Object.freeze({
+    id: 'bowl-flop',
+    name: 'Bowl Flop',
+    type: 'Normal',
+    category: 'status',
+    power: 0,
+    accuracy: 100,
+    effect: Object.freeze({ kind: 'none' }),
+  }),
+  'belly-slam': Object.freeze({
+    id: 'belly-slam',
+    name: 'Belly Slam',
+    type: 'Normal',
+    category: 'physical',
+    power: 85,
+    accuracy: 95,
+    effect: null,
+  }),
+  'lid-snap': Object.freeze({
+    id: 'lid-snap',
+    name: 'Lid Snap',
+    type: 'Normal',
+    category: 'physical',
+    power: 30,
+    accuracy: 100,
+    effect: null,
+  }),
 });
 
 const TYPE_POOLS = {
@@ -6278,6 +9926,8 @@ const TYPE_POOLS = {
   Psychic: { base: 'glamour-spark', mid: 'hex-pulse', final: 'mind-rend', utility: 'witch-trance', utility2: 'savage-howl' },
   Fighting: { base: 'knuckle-blow', mid: 'iron-grapple', final: 'timber-breaker', utility: 'war-stance', utility2: 'bristle-guard' },
   Electric: { base: 'marsh-spark', mid: 'fen-bolt', final: 'storm-brand', utility: 'static-glare', utility2: 'swift-lunge' },
+  Ice: { base: 'frost-shard', mid: 'hoarfrost-gale', final: 'winter-wrath', utility: 'black-rime', utility2: 'sleet-veil' },
+  Dragon: { base: 'drake-breath', mid: 'wyrm-flame', final: 'ancient-fire', utility: 'wyrm-glare', utility2: 'savage-howl' },
 };
 
 // Flavor overrides for signature folklore behaviors.
@@ -6296,6 +9946,12 @@ const SPECIES_LEARNSET_OVERRIDES = {
   kid: ['shoulder-bash', 'grave-chill', 'pebble-cast', 'dread-gaze'],
   razorback: ['war-charge', 'earth-rend', 'pebble-cast', 'tusk-furrow'],
   gargoyle: ['pebble-cast', 'talon-rake', 'stone-brace', 'shrill-screech'],
+  // Folklore joke bases & payoffs (design-roster.md)
+  driblet: ['ink-sneeze', 'river-mist', 'bristle-guard', 'brook-jet'],
+  goldfish: ['bowl-flop', 'river-mist', 'bristle-guard', 'brook-jet'],
+  fatfish: ['belly-slam', 'chill-surge', 'river-mist', 'brook-jet'],
+  'the-golden-fish': ['belly-slam', 'abyssal-tide', 'chill-surge', 'river-mist'],
+  latchling: ['lid-snap', 'bristle-guard', 'savage-howl', 'shoulder-bash'],
 };
 
 /**
@@ -7441,7 +11097,6 @@ __define("ui/adapters.js", function (__exports, __require, __dynImport) {
 const engineStub = __require("ui/stubs/engine-stub.js");
 const worldStub = __require("ui/stubs/world-stub.js");
 const battleStub = __require("ui/stubs/battle-stub.js");
-
 const SAVE_KEY = engineStub.SAVE_KEY || 'sealbound_save_v1';
 
 // Last-resort save store. If the browser refuses persistent storage
@@ -7897,6 +11552,29 @@ function wrapWorld(mod, engine) {
         return { ok: true, curedStatus: cured, events: [{ type: 'heal', text: `You apply an Apothecary Salve, clearing ${cured}.` }] };
       },
       visitReedCuttersGuild: () => ({ ok: false, events: [] }),
+      visitGullhavenHarbor: () => ({ ok: false, events: [] }),
+      visitRodKeeper: () => ({ ok: false, events: [] }),
+      takeTidewaterFerry: () => ({ ok: false, moved: false, events: [] }),
+      visitIronholtSmiths: () => ({ ok: false, events: [] }),
+      inspectMineHead: () => ({ ok: false, events: [] }),
+      visitGraveyardWatch: () => ({ ok: false, events: [] }),
+      visitNameKeeper: () => ({ ok: false, events: [] }),
+      renameMonster: () => ({ ok: false, nickname: null, events: [] }),
+      isCourtMemberDefeated: () => false,
+      getCourtStatus: () => ({ order: [], defeatedIds: [], remainingIds: [], defeatedCount: 0, totalCount: 4, nextMember: null, allDefeated: false, sovereignGranted: false }),
+      isHighTamerDefeated: () => false,
+      canEnterBindingHollow: () => false,
+      isBoundOneBound: (state) => Boolean(state.flags?.boundOneBound),
+      inspectCourtOfFour: () => ({ ok: false, events: [] }),
+      challengeCourtMember: () => ({ ok: false, encounter: null, events: [] }),
+      inspectHighTamer: () => ({ ok: false, events: [] }),
+      challengeHighTamer: () => ({ ok: false, encounter: null, events: [] }),
+      takeRoyalCoachHome: () => ({ ok: false, moved: false, events: [] }),
+      takeRoyalCoachToCrownspire: () => ({ ok: false, moved: false, events: [] }),
+      inspectBindingHollow: () => ({ ok: false, events: [] }),
+      beginBindingRite: () => ({ ok: false, encounter: null, events: [] }),
+      inspectHollowbrookWalls: () => ({ ok: false, events: [] }),
+      runFinalEnding: () => ({ ok: false, shown: false, alreadySeen: false, events: [] }),
       challengeWarden: (state) => {
         const w = worldStub.WARDEN_OSSIAN_GREY;
         if (state.player.location !== 'stonebridge') {
@@ -8036,6 +11714,30 @@ function wrapWorld(mod, engine) {
         } else if (destId === 'thornbury') {
           state.flags.lastSafeTown = 'thornbury';
           state.flags.roadStep = ROAD_LENGTH;
+        } else if (destId === 'gullhaven') {
+          state.flags.lastSafeTown = 'gullhaven';
+          state.flags.roadStep = ROAD_LENGTH;
+        } else if (destId === 'ironholt') {
+          state.flags.lastSafeTown = 'ironholt';
+          state.flags.roadStep = ROAD_LENGTH;
+        } else if (destId === 'barrowgate') {
+          state.flags.lastSafeTown = 'barrowgate';
+          state.flags.roadStep = ROAD_LENGTH;
+        } else if (destId === 'frostmere') {
+          state.flags.lastSafeTown = 'frostmere';
+          state.flags.roadStep = ROAD_LENGTH;
+        } else if (destId === 'kingsreach') {
+          state.flags.lastSafeTown = 'kingsreach';
+          state.flags.roadStep = ROAD_LENGTH;
+        } else if (destId === 'crownspire') {
+          state.flags.lastSafeTown = 'crownspire';
+          state.flags.roadStep = ROAD_LENGTH;
+        } else if (destId === 'binding-hollow') {
+          state.flags.roadStep = 0;
+        } else if (destId === 'mine-head') {
+          state.flags.roadStep = 0;
+        } else if (destId === 'kobold-deep' || destId === 'fields-of-the-dead') {
+          state.flags.roadStep = 1;
         } else if (destId === 'millers-road') {
           // Stepping back east from Bramble Farm rejoins the road midway, so
           // the current road position is kept rather than reset to an end.
@@ -8046,6 +11748,20 @@ function wrapWorld(mod, engine) {
           state.flags.roadStep = origin === 'marshgate' ? ROAD_LENGTH - 1 : 1;
         } else if (destId === 'thornwilds') {
           state.flags.roadStep = origin === 'thornbury' ? ROAD_LENGTH - 1 : 1;
+        } else if (destId === 'salt-road') {
+          state.flags.roadStep = origin === 'gullhaven' ? ROAD_LENGTH - 1 : 1;
+        } else if (destId === 'tidewater') {
+          state.flags.roadStep = 1;
+        } else if (destId === 'iron-road') {
+          state.flags.roadStep = origin === 'ironholt' ? ROAD_LENGTH - 1 : 1;
+        } else if (destId === 'ashen-downs') {
+          state.flags.roadStep = origin === 'barrowgate' ? ROAD_LENGTH - 1 : 1;
+        } else if (destId === 'white-waste') {
+          state.flags.roadStep = origin === 'frostmere' ? ROAD_LENGTH - 1 : 1;
+        } else if (destId === 'kings-road') {
+          state.flags.roadStep = origin === 'kingsreach' ? ROAD_LENGTH - 1 : 1;
+        } else if (destId === 'long-stair') {
+          state.flags.roadStep = origin === 'crownspire' ? ROAD_LENGTH - 1 : 1;
         }
       }
       events.push(...(res.events || []));
@@ -8143,7 +11859,103 @@ function wrapWorld(mod, engine) {
       }
 
       if (loc === 'thornbury') {
-        const enterRes = mod.moveTo(state, 'thornwilds', { engine });
+        const destZone = direction === 'north' ? 'salt-road' : 'thornwilds';
+        const enterRes = mod.moveTo(state, destZone, { engine });
+        if (!enterRes.ok) {
+          return { moved: false, encounter: null, arrivedTown: null, events: enterRes.events || [] };
+        }
+        state.flags.roadStep = destZone === 'salt-road' ? 1 : ROAD_LENGTH - 1;
+        const stepRes = mod.walkStep(state, { engine, rng: rngFn });
+        return {
+          moved: true,
+          encounter: stepRes.encountered ? stepRes.encounter : null,
+          arrivedTown: null,
+          events: [...(enterRes.events || []), ...(stepRes.events || [])],
+        };
+      }
+
+      if (loc === 'gullhaven') {
+        const destZone = direction === 'north' ? 'iron-road' : 'salt-road';
+        const enterRes = mod.moveTo(state, destZone, { engine });
+        if (!enterRes.ok) {
+          return { moved: false, encounter: null, arrivedTown: null, events: enterRes.events || [] };
+        }
+        state.flags.roadStep = destZone === 'iron-road' ? 1 : ROAD_LENGTH - 1;
+        const stepRes = mod.walkStep(state, { engine, rng: rngFn });
+        return {
+          moved: true,
+          encounter: stepRes.encountered ? stepRes.encounter : null,
+          arrivedTown: null,
+          events: [...(enterRes.events || []), ...(stepRes.events || [])],
+        };
+      }
+
+      if (loc === 'ironholt') {
+        const destZone = direction === 'north' ? 'ashen-downs' : 'iron-road';
+        const enterRes = mod.moveTo(state, destZone, { engine });
+        if (!enterRes.ok) {
+          return { moved: false, encounter: null, arrivedTown: null, events: enterRes.events || [] };
+        }
+        state.flags.roadStep = destZone === 'ashen-downs' ? 1 : ROAD_LENGTH - 1;
+        const stepRes = mod.walkStep(state, { engine, rng: rngFn });
+        return {
+          moved: true,
+          encounter: stepRes.encountered ? stepRes.encounter : null,
+          arrivedTown: null,
+          events: [...(enterRes.events || []), ...(stepRes.events || [])],
+        };
+      }
+
+      if (loc === 'barrowgate') {
+        const destZone = direction === 'north' ? 'white-waste' : 'ashen-downs';
+        const enterRes = mod.moveTo(state, destZone, { engine });
+        if (!enterRes.ok) {
+          return { moved: false, encounter: null, arrivedTown: null, events: enterRes.events || [] };
+        }
+        state.flags.roadStep = destZone === 'white-waste' ? 1 : ROAD_LENGTH - 1;
+        const stepRes = mod.walkStep(state, { engine, rng: rngFn });
+        return {
+          moved: true,
+          encounter: stepRes.encountered ? stepRes.encounter : null,
+          arrivedTown: null,
+          events: [...(enterRes.events || []), ...(stepRes.events || [])],
+        };
+      }
+
+      if (loc === 'frostmere') {
+        const destZone = direction === 'north' ? 'kings-road' : 'white-waste';
+        const enterRes = mod.moveTo(state, destZone, { engine });
+        if (!enterRes.ok) {
+          return { moved: false, encounter: null, arrivedTown: null, events: enterRes.events || [] };
+        }
+        state.flags.roadStep = destZone === 'kings-road' ? 1 : ROAD_LENGTH - 1;
+        const stepRes = mod.walkStep(state, { engine, rng: rngFn });
+        return {
+          moved: true,
+          encounter: stepRes.encountered ? stepRes.encounter : null,
+          arrivedTown: null,
+          events: [...(enterRes.events || []), ...(stepRes.events || [])],
+        };
+      }
+
+      if (loc === 'kingsreach') {
+        const destZone = direction === 'north' ? 'long-stair' : 'kings-road';
+        const enterRes = mod.moveTo(state, destZone, { engine });
+        if (!enterRes.ok) {
+          return { moved: false, encounter: null, arrivedTown: null, events: enterRes.events || [] };
+        }
+        state.flags.roadStep = destZone === 'long-stair' ? 1 : ROAD_LENGTH - 1;
+        const stepRes = mod.walkStep(state, { engine, rng: rngFn });
+        return {
+          moved: true,
+          encounter: stepRes.encountered ? stepRes.encounter : null,
+          arrivedTown: null,
+          events: [...(enterRes.events || []), ...(stepRes.events || [])],
+        };
+      }
+
+      if (loc === 'crownspire') {
+        const enterRes = mod.moveTo(state, 'long-stair', { engine });
         if (!enterRes.ok) {
           return { moved: false, encounter: null, arrivedTown: null, events: enterRes.events || [] };
         }
@@ -8157,7 +11969,21 @@ function wrapWorld(mod, engine) {
         };
       }
 
-      // Already in a danger zone (millers-road, fenwick-forest, thornwilds)
+      if (loc === 'tidewater' || loc === 'kobold-deep' || loc === 'fields-of-the-dead') {
+        const stepRes = mod.walkStep(state, {
+          engine,
+          rng: rngFn,
+          forceEncounter: direction === 'patrol',
+        });
+        return {
+          moved: stepRes.ok,
+          encounter: stepRes.encountered ? stepRes.encounter : null,
+          arrivedTown: null,
+          events: stepRes.events || [],
+        };
+      }
+
+      // Already in a danger zone (millers-road, fenwick-forest, thornwilds, salt-road, iron-road)
       if (direction === 'patrol') {
         const stepRes = mod.walkStep(state, { engine, rng: rngFn, forceEncounter: true });
         return {
@@ -8189,6 +12015,48 @@ function wrapWorld(mod, engine) {
           northLabel: 'Thornbury',
           southTown: 'marshgate',
           southLabel: 'Marshgate',
+        },
+        'salt-road': {
+          name: 'The Salt Road',
+          northTown: 'gullhaven',
+          northLabel: 'Gullhaven',
+          southTown: 'thornbury',
+          southLabel: 'Thornbury',
+        },
+        'iron-road': {
+          name: 'The Iron Road',
+          northTown: 'ironholt',
+          northLabel: 'Ironholt',
+          southTown: 'gullhaven',
+          southLabel: 'Gullhaven',
+        },
+        'ashen-downs': {
+          name: 'The Ashen Downs',
+          northTown: 'barrowgate',
+          northLabel: 'Barrowgate',
+          southTown: 'ironholt',
+          southLabel: 'Ironholt',
+        },
+        'white-waste': {
+          name: 'The White Waste',
+          northTown: 'frostmere',
+          northLabel: 'Frostmere',
+          southTown: 'barrowgate',
+          southLabel: 'Barrowgate',
+        },
+        'kings-road': {
+          name: "The King's Road",
+          northTown: 'kingsreach',
+          northLabel: 'Kingsreach',
+          southTown: 'frostmere',
+          southLabel: 'Frostmere',
+        },
+        'long-stair': {
+          name: 'The Long Stair',
+          northTown: 'crownspire',
+          northLabel: 'Crownspire',
+          southTown: 'kingsreach',
+          southLabel: 'Kingsreach',
         },
       };
       const route = ZONE_ROUTES[loc] || ZONE_ROUTES['millers-road'];
@@ -8266,6 +12134,164 @@ function wrapWorld(mod, engine) {
       typeof mod.visitReedCuttersGuild === 'function'
         ? mod.visitReedCuttersGuild(state, { engine })
         : { ok: false, events: [] },
+    visitGullhavenHarbor: (state) =>
+      typeof mod.visitGullhavenHarbor === 'function'
+        ? mod.visitGullhavenHarbor(state, { engine })
+        : { ok: false, events: [] },
+    visitRodKeeper: (state) =>
+      typeof mod.visitRodKeeper === 'function'
+        ? mod.visitRodKeeper(state, { engine })
+        : { ok: false, events: [] },
+    takeTidewaterFerry: (state) => {
+      if (typeof mod.takeTidewaterFerry !== 'function') {
+        return { ok: false, moved: false, events: [] };
+      }
+      const res = mod.takeTidewaterFerry(state, { engine });
+      if (res.ok && state.player.location === 'gullhaven') {
+        state.flags.lastSafeTown = 'gullhaven';
+        state.flags.roadStep = ROAD_LENGTH;
+      } else if (res.ok && state.player.location === 'tidewater') {
+        state.flags.roadStep = 1;
+      }
+      return res;
+    },
+    visitIronholtSmiths: (state) =>
+      typeof mod.visitIronholtSmiths === 'function'
+        ? mod.visitIronholtSmiths(state, { engine })
+        : { ok: false, events: [] },
+    inspectMineHead: (state) =>
+      typeof mod.inspectMineHead === 'function'
+        ? mod.inspectMineHead(state, { engine })
+        : { ok: false, events: [] },
+    visitGraveyardWatch: (state) =>
+      typeof mod.visitGraveyardWatch === 'function'
+        ? mod.visitGraveyardWatch(state, { engine })
+        : { ok: false, events: [] },
+    visitNameKeeper: (state) =>
+      typeof mod.visitNameKeeper === 'function'
+        ? mod.visitNameKeeper(state, { engine })
+        : { ok: false, events: [] },
+    renameMonster: (state, partyIndex, newName, opts = {}) =>
+      typeof mod.renameMonster === 'function'
+        ? mod.renameMonster(state, partyIndex, newName, { ...opts, engine })
+        : { ok: false, nickname: null, events: [] },
+    visitFrozenMere: (state) =>
+      typeof mod.visitFrozenMere === 'function'
+        ? mod.visitFrozenMere(state, { engine })
+        : { ok: false, events: [] },
+    visitWinterStores: (state) =>
+      typeof mod.visitWinterStores === 'function'
+        ? mod.visitWinterStores(state, { engine })
+        : { ok: false, events: [] },
+    visitBeaconTower: (state) =>
+      typeof mod.visitBeaconTower === 'function'
+        ? mod.visitBeaconTower(state, { engine })
+        : { ok: false, events: [] },
+    visitCrestRegistry: (state) =>
+      typeof mod.visitCrestRegistry === 'function'
+        ? mod.visitCrestRegistry(state, { engine })
+        : { ok: false, witnessed: false, events: [] },
+    getCrestRegistryStatus: (state) =>
+      typeof mod.getCrestRegistryStatus === 'function'
+        ? mod.getCrestRegistryStatus(state)
+        : { heldCount: 0, totalRequired: 8, hasAllCrests: false, witnessed: false, gateOpen: false, missingCrests: [] },
+    canEnterLongStair: (state) =>
+      typeof mod.canEnterLongStair === 'function' ? mod.canEnterLongStair(state) : false,
+    isCourtMemberDefeated: (state, memberId) =>
+      typeof mod.isCourtMemberDefeated === 'function' ? mod.isCourtMemberDefeated(state, memberId) : false,
+    getCourtStatus: (state) =>
+      typeof mod.getCourtStatus === 'function'
+        ? mod.getCourtStatus(state)
+        : { order: [], defeatedIds: [], remainingIds: [], defeatedCount: 0, totalCount: 4, nextMember: null, allDefeated: false, sovereignGranted: false },
+    isHighTamerDefeated: (state) =>
+      typeof mod.isHighTamerDefeated === 'function' ? mod.isHighTamerDefeated(state) : false,
+    canEnterBindingHollow: (state) =>
+      typeof mod.canEnterBindingHollow === 'function' ? mod.canEnterBindingHollow(state) : false,
+    isBoundOneBound: (state) =>
+      typeof mod.isBoundOneBound === 'function' ? mod.isBoundOneBound(state) : Boolean(state.flags?.boundOneBound),
+    inspectCourtOfFour: (state) =>
+      typeof mod.inspectCourtOfFour === 'function'
+        ? mod.inspectCourtOfFour(state, { engine })
+        : { ok: false, events: [] },
+    challengeCourtMember: (state, memberId = null) => {
+      if (typeof mod.challengeCourtMember !== 'function') {
+        return { ok: false, encounter: null, events: [] };
+      }
+      const res = memberId
+        ? mod.challengeCourtMember(state, memberId, { engine })
+        : mod.challengeCourtMember(state, { engine });
+      if (!res.ok || !res.encounter) {
+        return { ok: false, encounter: null, events: res.events || [] };
+      }
+      return {
+        ok: true,
+        encounter: {
+          ...res.encounter,
+          enemyTeam: null,
+        },
+        events: res.events || [],
+      };
+    },
+    inspectHighTamer: (state) =>
+      typeof mod.inspectHighTamer === 'function'
+        ? mod.inspectHighTamer(state, { engine })
+        : { ok: false, events: [] },
+    challengeHighTamer: (state) => {
+      if (typeof mod.challengeHighTamer !== 'function') {
+        return { ok: false, encounter: null, events: [] };
+      }
+      const res = mod.challengeHighTamer(state, { engine });
+      if (!res.ok || !res.encounter) {
+        return { ok: false, encounter: null, events: res.events || [] };
+      }
+      return {
+        ok: true,
+        encounter: {
+          ...res.encounter,
+          enemyTeam: null,
+        },
+        events: res.events || [],
+      };
+    },
+    takeRoyalCoachHome: (state) =>
+      typeof mod.takeRoyalCoachHome === 'function'
+        ? mod.takeRoyalCoachHome(state, { engine })
+        : { ok: false, moved: false, events: [] },
+    takeRoyalCoachToCrownspire: (state) =>
+      typeof mod.takeRoyalCoachToCrownspire === 'function'
+        ? mod.takeRoyalCoachToCrownspire(state, { engine })
+        : { ok: false, moved: false, events: [] },
+    inspectBindingHollow: (state) =>
+      typeof mod.inspectBindingHollow === 'function'
+        ? mod.inspectBindingHollow(state, { engine })
+        : { ok: false, events: [] },
+    beginBindingRite: (state) => {
+      if (typeof mod.beginBindingRite !== 'function') {
+        return { ok: false, encounter: null, events: [] };
+      }
+      const res = mod.beginBindingRite(state, { engine });
+      return { ok: Boolean(res.ok), encounter: res.encounter || null, events: res.events || [] };
+    },
+    inspectHollowbrookWalls: (state) =>
+      typeof mod.inspectHollowbrookWalls === 'function'
+        ? mod.inspectHollowbrookWalls(state, { engine })
+        : { ok: false, events: [] },
+    runFinalEnding: (state) => {
+      if (typeof mod.runFinalEnding !== 'function') {
+        return { ok: false, shown: false, alreadySeen: false, events: [] };
+      }
+      const res = mod.runFinalEnding(state, { engine });
+      return {
+        ok: Boolean(res.ok),
+        shown: Boolean(res.shown),
+        alreadySeen: Boolean(res.alreadySeen),
+        crests: res.crests || 0,
+        pages: res.pages || 0,
+        boundCount: res.boundCount || 0,
+        sealedCount: res.sealedCount || 0,
+        events: res.events || [],
+      };
+    },
     challengeWarden: (state, wardenId = null) => {
       const res = mod.challengeWarden(state, { engine, ...(wardenId ? { wardenId } : {}) });
       if (!res.ok || !res.encounter) {
@@ -8273,6 +12299,8 @@ function wrapWorld(mod, engine) {
       }
       const resolvedId = res.encounter.wardenId || wardenId || 'ossian-grey';
       const meta = mod.WARDENS?.[resolvedId] || wardenMeta;
+      // Leave enemyTeam empty for non-Ossian wardens so battle's createWardenTeam(wardenId, engine)
+      // builds the canonical team; keep Ossian's team populated for backward compatibility.
       const enemyTeam =
         resolvedId === 'ossian-grey'
           ? wardenTeamSpec.map((t) => engine.createMonster(t.speciesId, t.level, 'iron'))
@@ -8379,9 +12407,11 @@ function wrapBattle(mod, engine) {
       const teamToUse =
         Array.isArray(enemyTeam) && enemyTeam.length > 0
           ? enemyTeam
-          : options.isWarden && typeof mod.createWardenTeam === 'function'
-            ? mod.createWardenTeam(options.wardenId || 'ossian-grey', engine)
-            : enemyTeam;
+          : options.isBindingRite && typeof mod.createBoundOneTeam === 'function'
+            ? mod.createBoundOneTeam()
+            : options.isWarden && typeof mod.createWardenTeam === 'function'
+              ? mod.createWardenTeam(options.wardenId || 'ossian-grey', engine)
+              : enemyTeam;
       const session = mod.createBattle(state, teamToUse, {
         ...options,
         engine,
@@ -8409,10 +12439,42 @@ function wrapBattle(mod, engine) {
             } else if (wid === 'cassian-vole') {
               state.flags.wardenThornburyDefeated = true;
               state.flags.wardenVoleDefeated = true;
-            } else {
+            } else if (wid === 'severin-quill') {
+              state.flags.wardenGullhavenDefeated = true;
+              state.flags.wardenQuillDefeated = true;
+            } else if (wid === 'tam-aldercroft') {
+              state.flags.wardenIronholtDefeated = true;
+              state.flags.wardenAldercroftDefeated = true;
+            } else if (wid === 'ysolt-marrow') {
+              state.flags.wardenBarrowgateDefeated = true;
+              state.flags.wardenMarrowDefeated = true;
+            } else if (wid === 'odile-brandt') {
+              state.flags.wardenFrostmereDefeated = true;
+              state.flags.wardenBrandtDefeated = true;
+            } else if (wid === 'ruprecht-hallow') {
+              state.flags.wardenKingsreachDefeated = true;
+              state.flags.wardenHallowDefeated = true;
+            } else if (wid === 'berengar-ash') {
+              state.flags.courtBerengarDefeated = true;
+              state.flags.court1Defeated = true;
+            } else if (wid === 'isolde-ironhand') {
+              state.flags.courtIsoldeDefeated = true;
+              state.flags.court2Defeated = true;
+            } else if (wid === 'corvus-hale') {
+              state.flags.courtCorvusDefeated = true;
+              state.flags.court3Defeated = true;
+            } else if (wid === 'vespera-thorne') {
+              state.flags.courtVesperaDefeated = true;
+              state.flags.court4Defeated = true;
+            } else if (wid === 'godfrey-vane') {
+              state.flags.highTamerDefeated = true;
+              state.flags.godfreyVaneDefeated = true;
+              state.flags.crownspireRoadHomeOpen = true;
+            } else if (wid === 'ossian-grey') {
               state.flags.wardenStonebridgeDefeated = true;
               state.flags.wardenOssianDefeated = true;
             }
+            try { if (typeof window !== 'undefined' && window.__countMilestone) window.__countMilestone('sealbound-warden'); } catch (e) {}
           }
           return {
             finished: view.isOver,
@@ -8961,6 +13023,15 @@ async function initApp({
       if (snap.subview === 'battle_seals') return 'Battle — Choose a Seal';
       if (snap.subview === 'battle_swap') {
         return snap.battle.needsSwap ? 'Battle — Choose Your Next Monster' : 'Battle — Switch Monster';
+      }
+      if (snap.battle.isBindingRite) {
+        return 'The Binding Hollow — The Binding Rite';
+      }
+      if (snap.battle.wardenRole === 'court') {
+        return `Court of Four — ${snap.battle.wardenName || 'Crownspire'}`;
+      }
+      if (snap.battle.wardenRole === 'high-tamer') {
+        return `High Tamer — ${snap.battle.wardenName || 'Godfrey Vane'}`;
       }
       return snap.battle.isWarden
         ? `Warden Trial — ${snap.battle.wardenName || 'Warden Ossian Grey'}`
@@ -9796,7 +13867,7 @@ async function initApp({
     // out of battle, the road theme on the Miller's Road and the town
     // theme in every safe place.
     if (snap.battle) {
-      music.play(snap.battle.isWarden ? 'warden' : 'battle');
+      music.play(snap.battle.isWarden || snap.battle.isBindingRite ? 'warden' : 'battle');
     } else {
       music.play(snap.location && !snap.location.safe ? 'road' : 'town');
     }
@@ -10874,7 +14945,19 @@ class GameController {
       'system',
       `You reopen ${this.state.player.name}'s chronicle in ${loc.name}, carrying ${this.state.party.length} bound monster${this.state.party.length === 1 ? '' : 's'} and ${this.state.player.coin} coin.`
     );
-    this._emit('narration', loc.description);
+    if (loc.id === 'hollowbrook' && this.state.flags.boundOneBound) {
+      this._emit(
+        'narration',
+        'Hollowbrook now stands proud behind newly raised limestone walls granted by the Crown, its watch-gate bearing the new crest of Hollowbrook while the hills of The Binding Hollow rest quiet behind the village.'
+      );
+    } else if (loc.id === 'binding-hollow' && this.state.flags.boundOneBound) {
+      this._emit(
+        'narration',
+        'The Binding Hollow lies hushed beneath the hills behind Hollowbrook, its sunken ward-stones sealed in quiet peace where the Sovereign Seal drew the Bound One back down beneath the earth.'
+      );
+    } else {
+      this._emit('narration', loc.description);
+    }
     // Veteran saves: a chronicle that beat the Warden before the demo
     // ending existed has the seen flag unset; if it wakes in Stonebridge,
     // the ending is owed and plays now (and the flag is saved at once).
@@ -10899,6 +14982,23 @@ class GameController {
     this._emitAll(res.events || []);
     this.demoEnding = {
       heading: 'The First Crest',
+      lines: (res.events || []).map((e) => e.text),
+      crests: res.crests || 0,
+      pages: res.pages || 0,
+      boundCount: res.boundCount || 0,
+    };
+    return true;
+  }
+
+  _maybeShowFinalEnding() {
+    if (!this.state || this.demoEnding) return false;
+    if (!this.state.flags?.boundOneBound) return false;
+    if (typeof this.world.runFinalEnding !== 'function') return false;
+    const res = this.world.runFinalEnding(this.state);
+    if (!res || !res.shown) return false;
+    this._emitAll(res.events || []);
+    this.demoEnding = {
+      heading: 'The Bound One Re-Sealed',
       lines: (res.events || []).map((e) => e.text),
       crests: res.crests || 0,
       pages: res.pages || 0,
@@ -11168,7 +15268,9 @@ class GameController {
     // the time we get here, and the seen flag set by the world layer is
     // persisted by the save below.
     if (result === 'win') {
-      this._maybeShowDemoEnding();
+      if (!this._maybeShowFinalEnding()) {
+        this._maybeShowDemoEnding();
+      }
     }
 
     this.saveGame({ quiet: true });
@@ -11218,7 +15320,13 @@ class GameController {
       this._notify();
       return true;
     }
-    if (this.subview === 'market' || this.subview === 'storage' || this.subview === 'road_draught' || this.subview === 'road_salve') {
+    if (
+      this.subview === 'market' ||
+      this.subview === 'storage' ||
+      this.subview === 'road_draught' ||
+      this.subview === 'road_salve' ||
+      this.subview === 'name_keeper'
+    ) {
       this.subview = 'main';
       this._notify();
       return true;
@@ -11606,6 +15714,39 @@ class GameController {
       return list;
     }
 
+    // Barrowgate Name-Keeper renaming submenu (reuses existing party-status naming dialog)
+    if (this.subview === 'name_keeper') {
+      const list = this.state.party.map((mon, idx) => {
+        const sp = this.engine.getSpecies(mon.speciesId);
+        const speciesName = sp?.name || mon.speciesId;
+        const displayName = this._displayName(mon);
+        const hasNick = Boolean(typeof mon.nickname === 'string' && mon.nickname.trim());
+        return {
+          id: `name_keeper_rename:${idx}`,
+          label: hasNick
+            ? `Rename ${displayName} (${speciesName}, Lv ${mon.level})`
+            : `Name ${speciesName} (Lv ${mon.level})`,
+          description: 'Open the Name-Keeper naming form for this monster.',
+          disabled: false,
+          run: () => {
+            this.beginNaming(idx);
+          },
+        };
+      });
+      list.push({
+        id: 'leave_name_keeper',
+        label: 'Leave the Name-Keeper',
+        description: 'Step back out into Barrowgate.',
+        disabled: false,
+        run: () => {
+          this.subview = 'main';
+          this._emit('narration', 'You thank the Name-Keeper and step back out onto the pale cobbles of Barrowgate.');
+          this._notify();
+        },
+      });
+      return list;
+    }
+
     // Overworld locations
     const locId = this.state.player.location;
     const hasStarter = this.world.hasStarter(this.state);
@@ -11687,6 +15828,56 @@ class GameController {
           run: () => {
             this.subview = 'storage';
             this._emit('narration', `You open the Hollowbrook vault; ${this.state.storage.length} sealed monster${this.state.storage.length === 1 ? '' : 's'} rest inside.`);
+            this._notify();
+          },
+        });
+      }
+
+      const holdsSovereign =
+        typeof this.world.canEnterBindingHollow === 'function'
+          ? this.world.canEnterBindingHollow(this.state)
+          : (this.state.seals?.sovereign || 0) >= 1;
+      list.push({
+        id: 'enter_binding_hollow',
+        label: holdsSovereign
+          ? 'Walk into the Hills to The Binding Hollow'
+          : 'Approach the Hills behind Hollowbrook',
+        description: holdsSovereign
+          ? 'Cross the ancient ward-stones into The Binding Hollow with the Sovereign Seal.'
+          : 'Only a tamer holding the Sovereign Seal from Crownspire may enter The Binding Hollow.',
+        disabled: false,
+        run: () => {
+          const res = this.world.moveTo(this.state, 'binding-hollow');
+          this._emitAll(res.events || []);
+          if (res.ok) this.saveGame({ quiet: true });
+          this._notify();
+        },
+      });
+
+      if (this.state.flags.boundOneBound) {
+        list.push({
+          id: 'inspect_hollowbrook_walls',
+          label: "Inspect Hollowbrook's New Walls and Crest",
+          description: 'Walk along the limestone walls and crest-gate the Crown granted to Hollowbrook.',
+          disabled: false,
+          run: () => {
+            const res = this.world.inspectHollowbrookWalls(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        });
+      }
+
+      if (typeof this.world.isHighTamerDefeated === 'function' && this.world.isHighTamerDefeated(this.state)) {
+        list.push({
+          id: 'royal_coach_crownspire',
+          label: 'Ride the Royal Coach to Crownspire',
+          description: 'Travel directly back to Crownspire under royal escort without wild encounters.',
+          disabled: false,
+          run: () => {
+            const res = this.world.takeRoyalCoachToCrownspire(this.state);
+            this._emitAll(res.events || []);
+            if (res.ok) this.saveGame({ quiet: true });
             this._notify();
           },
         });
@@ -12211,6 +16402,13 @@ class GameController {
           },
         },
         {
+          id: 'road_north_salt_road',
+          label: 'Walk North onto The Salt Road',
+          description: 'Leave Thornbury heading north along The Salt Road toward Gullhaven.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
           id: 'road_south_thornwilds',
           label: 'Walk South into The Thornwilds',
           description: 'Leave Thornbury heading south through The Thornwilds toward Marshgate.',
@@ -12245,6 +16443,1339 @@ class GameController {
           },
         });
       }
+      return list;
+    }
+
+    if (locId === 'salt-road') {
+      const step = this.state.flags.roadStep || 1;
+      const total = this.world.ROAD_LENGTH || 4;
+      const list = [
+        {
+          id: 'road_north',
+          label: `Walk North toward Gullhaven (Milepost ${step}/${total})`,
+          description: 'Continue north along The Salt Road toward Gullhaven.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_patrol',
+          label: 'Search the Salt-Marsh Pools',
+          description: 'Hunt for wild coastal monsters along The Salt Road.',
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'road_south',
+          label: 'Walk South toward Thornbury',
+          description: 'Head back south along The Salt Road toward Thornbury.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster on the road.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'gullhaven') {
+      const wardenDefeated = this.world.isWardenDefeated(this.state, 'severin-quill');
+      const list = [
+        {
+          id: 'healers_hall',
+          label: "Visit Gullhaven Healer's Hall",
+          description: 'Restore your whole party to full health for a fee of ten coin.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitHealer(this.state, 'gullhaven');
+            this._emitAll(res.events);
+            this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'market_square',
+          label: 'Enter Market Square',
+          description: 'Purchase Seals, Draughts, and Apothecary Salves with your coin.',
+          disabled: false,
+          run: () => {
+            this.subview = 'market';
+            this._emit(
+              'narration',
+              `You step into Gullhaven's Market Square with ${this.state.player.coin} coin in your purse. Coastal merchants display Clay Seals, Iron Seals, Draughts, and Apothecary Salves.`
+            );
+            this._notify();
+          },
+        },
+        {
+          id: 'gullhaven_harbor',
+          label: 'Walk the Gullhaven Harbor',
+          description: 'Stroll the timber quays where fishing smacks unload their catch.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitGullhavenHarbor(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'rod_keeper',
+          label: 'Speak with the Rod-Keeper',
+          description: 'Visit the old quay-master tending willow rods and lines on the breakwater.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitRodKeeper(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'ferry_tidewater',
+          label: 'Board the Ferry to The Tidewater',
+          description: 'Cross the harbor bar by ferry into the rocky shallows of The Tidewater.',
+          disabled: false,
+          run: () => {
+            const res = this.world.takeTidewaterFerry(this.state);
+            this._emitAll(res.events || []);
+            if (res.ok) this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'challenge_warden',
+          label: wardenDefeated
+            ? 'Speak with Warden Severin Quill (Victorious)'
+            : 'Challenge Warden Severin Quill',
+          description: wardenDefeated
+            ? 'You have already earned the Tide Crest and Fourth Binding Page.'
+            : 'Face Warden Severin Quill and his Water and Flying team for the fourth crest and fourth binding page.',
+          disabled: false,
+          run: () => {
+            const res = this.world.challengeWarden(this.state, 'severin-quill');
+            this._emitAll(res.events);
+            if (res.ok && res.encounter) {
+              this._beginBattle(res.encounter.enemyTeam, res.encounter.battleOptions);
+            } else {
+              this._notify();
+            }
+          },
+        },
+        {
+          id: 'road_north_iron_road',
+          label: 'Walk North onto The Iron Road',
+          description: 'Leave Gullhaven heading north along The Iron Road toward Ironholt.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_south_salt_road',
+          label: 'Walk South onto The Salt Road',
+          description: 'Leave Gullhaven heading south along The Salt Road toward Thornbury.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+        {
+          id: 'open_storage',
+          label: `Open Town Vault (${this.state.storage.length} stored)`,
+          description: 'Swap or store sealed monsters inside Gullhaven.',
+          disabled: false,
+          run: () => {
+            this.subview = 'storage';
+            this._emit(
+              'narration',
+              `You open Gullhaven's seal vault; ${this.state.storage.length} sealed monster${this.state.storage.length === 1 ? '' : 's'} rest inside.`
+            );
+            this._notify();
+          },
+        },
+      ];
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'tidewater') {
+      const list = [
+        {
+          id: 'tidewater_patrol',
+          label: 'Search the Tidewater Shallows',
+          description: 'Draw wild sea monsters from the cold swells of The Tidewater.',
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'tidewater_sail',
+          label: 'Drift Across The Tidewater',
+          description: 'Let the ferry drift across the shoals while watching the water.',
+          disabled: false,
+          run: () => this._handleRoadWalk('sail'),
+        },
+        {
+          id: 'ferry_gullhaven',
+          label: 'Take the Ferry Back to Gullhaven',
+          description: 'Cross back over the harbor bar to Gullhaven.',
+          disabled: false,
+          run: () => {
+            const res = this.world.takeTidewaterFerry(this.state);
+            this._emitAll(res.events || []);
+            if (res.ok) this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster aboard the ferry.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'iron-road') {
+      const step = this.state.flags.roadStep || 1;
+      const total = this.world.ROAD_LENGTH || 4;
+      const list = [
+        {
+          id: 'road_north',
+          label: `Walk North toward Ironholt (Milepost ${step}/${total})`,
+          description: 'Continue north along The Iron Road toward Ironholt.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_patrol',
+          label: 'Search the Iron-Stained Crags',
+          description: 'Hunt for wild hill monsters along The Iron Road.',
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'road_south',
+          label: 'Walk South toward Gullhaven',
+          description: 'Head back south along The Iron Road toward Gullhaven.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster on the road.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'ironholt') {
+      const wardenDefeated = this.world.isWardenDefeated(this.state, 'tam-aldercroft');
+      const list = [
+        {
+          id: 'healers_hall',
+          label: "Visit Ironholt Healer's Hall",
+          description: 'Restore your whole party to full health for a fee of ten coin.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitHealer(this.state, 'ironholt');
+            this._emitAll(res.events);
+            this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'market_square',
+          label: 'Enter Market Square',
+          description: 'Purchase Seals, Draughts, and Apothecary Salves with your coin.',
+          disabled: false,
+          run: () => {
+            this.subview = 'market';
+            this._emit(
+              'narration',
+              `You step into Ironholt's Market Square with ${this.state.player.coin} coin in your purse. Smiths and merchants display Clay Seals, Iron Seals, Draughts, and Apothecary Salves.`
+            );
+            this._notify();
+          },
+        },
+        {
+          id: 'ironholt_smiths',
+          label: "Visit the Smiths' Yards",
+          description: 'Watch Ironholt smiths stamp and temper binding discs beside the smoking forges.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitIronholtSmiths(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'enter_mine_head',
+          label: 'Walk to The Ironholt Mine Head',
+          description: 'Take the slate path to the timbered entrance above the Kobold Deep.',
+          disabled: false,
+          run: () => {
+            const res = this.world.moveTo(this.state, 'mine-head');
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'challenge_warden',
+          label: wardenDefeated
+            ? 'Speak with Warden Tam Aldercroft (Victorious)'
+            : 'Challenge Warden Tam Aldercroft',
+          description: wardenDefeated
+            ? 'You have already earned the Deep Crest and Fifth Binding Page.'
+            : 'Face Warden Tam Aldercroft and his Ground and Rock team for the fifth crest and fifth binding page.',
+          disabled: false,
+          run: () => {
+            const res = this.world.challengeWarden(this.state, 'tam-aldercroft');
+            this._emitAll(res.events);
+            if (res.ok && res.encounter) {
+              this._beginBattle(res.encounter.enemyTeam, res.encounter.battleOptions);
+            } else {
+              this._notify();
+            }
+          },
+        },
+        {
+          id: 'road_north_ashen_downs',
+          label: 'Walk North onto The Ashen Downs',
+          description: 'Leave Ironholt heading north across The Ashen Downs toward Barrowgate.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_south_iron_road',
+          label: 'Walk South onto The Iron Road',
+          description: 'Leave Ironholt heading south along The Iron Road toward Gullhaven.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+        {
+          id: 'open_storage',
+          label: `Open Town Vault (${this.state.storage.length} stored)`,
+          description: 'Swap or store sealed monsters inside Ironholt.',
+          disabled: false,
+          run: () => {
+            this.subview = 'storage';
+            this._emit(
+              'narration',
+              `You open Ironholt's seal vault; ${this.state.storage.length} sealed monster${this.state.storage.length === 1 ? '' : 's'} rest inside.`
+            );
+            this._notify();
+          },
+        },
+      ];
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'mine-head') {
+      const anyConscious = this.state.party.some((m) => m.hp > 0);
+      return [
+        {
+          id: 'descend_kobold_deep',
+          label: 'Descend into The Kobold Deep',
+          description: 'Ride the iron hoist cage down into the dark mine galleries beneath Ironholt.',
+          disabled: !anyConscious,
+          run: () => {
+            const res = this.world.moveTo(this.state, 'kobold-deep');
+            this._emitAll(res.events || []);
+            if (res.ok) this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'inspect_mine_head',
+          label: 'Inspect the Kobold Deep Shaft',
+          description: 'Peer beneath the oak pit-frame and speak with the cage-master.',
+          disabled: false,
+          run: () => {
+            const res = this.world.inspectMineHead(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'return_ironholt',
+          label: 'Return to Ironholt',
+          description: 'Walk back up the slate path into Ironholt.',
+          disabled: false,
+          run: () => {
+            const res = this.world.moveTo(this.state, 'ironholt');
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+      ];
+    }
+
+    if (locId === 'kobold-deep') {
+      const list = [
+        {
+          id: 'kobold_deep_patrol',
+          label: 'Search the Mine Galleries',
+          description: 'Seek out wild subterranean monsters echoing in The Kobold Deep.',
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'kobold_deep_walk',
+          label: 'Explore Deeper into The Kobold Deep',
+          description: 'Follow the rusted ore-cart tracks through the dark timbered shafts.',
+          disabled: false,
+          run: () => this._handleRoadWalk('explore'),
+        },
+        {
+          id: 'exit_kobold_deep',
+          label: 'Ascend to The Ironholt Mine Head',
+          description: 'Ride the iron hoist cage back up out of The Kobold Deep.',
+          disabled: false,
+          run: () => {
+            const res = this.world.moveTo(this.state, 'mine-head');
+            this._emitAll(res.events || []);
+            if (res.ok) this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster in the mine.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'ashen-downs') {
+      const step = this.state.flags.roadStep || 1;
+      const total = this.world.ROAD_LENGTH || 4;
+      const list = [
+        {
+          id: 'road_north',
+          label: `Walk North toward Barrowgate (Milepost ${step}/${total})`,
+          description: 'Continue north across The Ashen Downs toward Barrowgate.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_patrol',
+          label: 'Search the Burned Downs',
+          description: 'Hunt for wild fire-scarred monsters across The Ashen Downs.',
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'road_south',
+          label: 'Walk South toward Ironholt',
+          description: 'Head back south across The Ashen Downs toward Ironholt.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster on the road.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'barrowgate') {
+      const wardenDefeated = this.world.isWardenDefeated(this.state, 'ysolt-marrow');
+      const anyConscious = this.state.party.some((m) => m.hp > 0);
+      const list = [
+        {
+          id: 'healers_hall',
+          label: "Visit Barrowgate Healer's Hall",
+          description: 'Restore your whole party to full health for a fee of ten coin.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitHealer(this.state, 'barrowgate');
+            this._emitAll(res.events);
+            this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'market_square',
+          label: 'Enter Market Square',
+          description: 'Purchase Seals, Draughts, and Apothecary Salves with your coin.',
+          disabled: false,
+          run: () => {
+            this.subview = 'market';
+            this._emit(
+              'narration',
+              `You step into Barrowgate's Market Square with ${this.state.player.coin} coin in your purse. Merchants display Clay Seals, Iron Seals, Draughts, and Apothecary Salves beneath tallow lanterns.`
+            );
+            this._notify();
+          },
+        },
+        {
+          id: 'visit_name_keeper',
+          label: 'Visit the Name-Keeper',
+          description: 'Inscribe a calling name for any bound monster in your party or clear an old one.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitNameKeeper(this.state);
+            this._emitAll(res.events || []);
+            this.subview = 'name_keeper';
+            this._notify();
+          },
+        },
+        {
+          id: 'graveyard_watch',
+          label: 'Speak with the Graveyard Watch',
+          description: 'Walk the pale limestone parapet overlooking The Fields of the Dead.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitGraveyardWatch(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'enter_fields_of_the_dead',
+          label: 'Enter The Fields of the Dead',
+          description: 'Step through the iron postern into the mist-wrapped graveyard outside the wall.',
+          disabled: !anyConscious,
+          run: () => {
+            const res = this.world.moveTo(this.state, 'fields-of-the-dead');
+            this._emitAll(res.events || []);
+            if (res.ok) this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'challenge_warden',
+          label: wardenDefeated
+            ? 'Speak with Warden Ysolt Marrow (Victorious)'
+            : 'Challenge Warden Ysolt Marrow',
+          description: wardenDefeated
+            ? 'You have already earned the Barrow Crest and Sixth Binding Page.'
+            : 'Face Warden Ysolt Marrow and her Ghost-type team for the sixth crest and sixth binding page.',
+          disabled: false,
+          run: () => {
+            const res = this.world.challengeWarden(this.state, 'ysolt-marrow');
+            this._emitAll(res.events);
+            if (res.ok && res.encounter) {
+              this._beginBattle(res.encounter.enemyTeam, res.encounter.battleOptions);
+            } else {
+              this._notify();
+            }
+          },
+        },
+        {
+          id: 'road_north_white_waste',
+          label: 'Walk North onto The White Waste',
+          description: 'Leave Barrowgate heading north across the snow wilds toward Frostmere.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_south_ashen_downs',
+          label: 'Walk South onto The Ashen Downs',
+          description: 'Leave Barrowgate heading south across The Ashen Downs toward Ironholt.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+        {
+          id: 'open_storage',
+          label: `Open Town Vault (${this.state.storage.length} stored)`,
+          description: 'Swap or store sealed monsters inside Barrowgate.',
+          disabled: false,
+          run: () => {
+            this.subview = 'storage';
+            this._emit(
+              'narration',
+              `You open Barrowgate's seal vault; ${this.state.storage.length} sealed monster${this.state.storage.length === 1 ? '' : 's'} rest inside.`
+            );
+            this._notify();
+          },
+        },
+      ];
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'fields-of-the-dead') {
+      const list = [
+        {
+          id: 'fields_dead_patrol',
+          label: 'Search Among the Barrows',
+          description: 'Draw out restless spirits and ghouls among the sunken headstones.',
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'fields_dead_walk',
+          label: 'Walk Through The Fields of the Dead',
+          description: 'Pick your way across the mist-shrouded graveyard outside Barrowgate.',
+          disabled: false,
+          run: () => this._handleRoadWalk('explore'),
+        },
+        {
+          id: 'exit_fields_of_the_dead',
+          label: 'Return to Barrowgate',
+          description: 'Step back through the iron postern into the safety of Barrowgate.',
+          disabled: false,
+          run: () => {
+            const res = this.world.moveTo(this.state, 'barrowgate');
+            this._emitAll(res.events || []);
+            if (res.ok) this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster among the barrows.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'white-waste') {
+      const step = this.state.flags.roadStep || 1;
+      const total = this.world.ROAD_LENGTH || 4;
+      const list = [
+        {
+          id: 'road_north',
+          label: `Walk North toward Frostmere (Milepost ${step}/${total})`,
+          description: 'Continue north across The White Waste toward Frostmere.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_patrol',
+          label: 'Search the Snowdrifts',
+          description: 'Hunt for wild snow-country monsters across The White Waste.',
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'road_south',
+          label: 'Walk South toward Barrowgate',
+          description: 'Head back south across The White Waste toward Barrowgate.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster on the snow road.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'frostmere') {
+      const wardenDefeated = this.world.isWardenDefeated(this.state, 'odile-brandt');
+      const list = [
+        {
+          id: 'healers_hall',
+          label: "Visit Frostmere Healer's Hall",
+          description: 'Restore your whole party to full health for a fee of ten coin.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitHealer(this.state, 'frostmere');
+            this._emitAll(res.events);
+            this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'market_square',
+          label: 'Enter Market Square',
+          description: 'Purchase Seals, Draughts, and Apothecary Salves with your coin.',
+          disabled: false,
+          run: () => {
+            this.subview = 'market';
+            this._emit(
+              'narration',
+              `You step into Frostmere's Market Square with ${this.state.player.coin} coin in your purse. Fur-clad merchants display Clay Seals, Iron Seals, Draughts, and Apothecary Salves beside steaming braziers.`
+            );
+            this._notify();
+          },
+        },
+        {
+          id: 'frozen_mere',
+          label: 'Walk beside the Frozen Mere',
+          description: "Visit the wind-scoured ice quay along Frostmere's frozen lake.",
+          disabled: false,
+          run: () => {
+            const res = this.world.visitFrozenMere(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'winter_stores',
+          label: 'Visit the Winter Stores',
+          description: 'Step into the vaulted stone cellars that keep Frostmere fed through winter.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitWinterStores(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'beacon_tower',
+          label: 'Climb the Beacon Tower',
+          description: "Look out over The White Waste and The King's Road from Frostmere's pine-pitch beacon.",
+          disabled: false,
+          run: () => {
+            const res = this.world.visitBeaconTower(this.state);
+            this._emitAll(res.events || []);
+            this._notify();
+          },
+        },
+        {
+          id: 'challenge_warden',
+          label: wardenDefeated
+            ? 'Speak with Warden Odile Brandt (Victorious)'
+            : 'Challenge Warden Odile Brandt',
+          description: wardenDefeated
+            ? 'You have already earned the Frost Crest and Seventh Binding Page.'
+            : 'Face Warden Odile Brandt and her Ice-type team for the seventh crest and seventh binding page.',
+          disabled: false,
+          run: () => {
+            const res = this.world.challengeWarden(this.state, 'odile-brandt');
+            this._emitAll(res.events);
+            if (res.ok && res.encounter) {
+              this._beginBattle(res.encounter.enemyTeam, res.encounter.battleOptions);
+            } else {
+              this._notify();
+            }
+          },
+        },
+        {
+          id: 'road_north_kings_road',
+          label: "Walk North onto The King's Road",
+          description: "Leave Frostmere heading north along The King's Road toward Kingsreach.",
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_south_white_waste',
+          label: 'Walk South onto The White Waste',
+          description: 'Leave Frostmere heading south across The White Waste toward Barrowgate.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+        {
+          id: 'open_storage',
+          label: `Open Town Vault (${this.state.storage.length} stored)`,
+          description: 'Swap or store sealed monsters inside Frostmere.',
+          disabled: false,
+          run: () => {
+            this.subview = 'storage';
+            this._emit(
+              'narration',
+              `You open Frostmere's seal vault; ${this.state.storage.length} sealed monster${this.state.storage.length === 1 ? '' : 's'} rest inside.`
+            );
+            this._notify();
+          },
+        },
+      ];
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'kings-road') {
+      const step = this.state.flags.roadStep || 1;
+      const total = this.world.ROAD_LENGTH || 4;
+      const list = [
+        {
+          id: 'road_north',
+          label: `Walk North toward Kingsreach (Milepost ${step}/${total})`,
+          description: "Continue north along The King's Road toward Kingsreach.",
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_patrol',
+          label: 'Search the Royal Verges',
+          description: "Hunt for fierce wild monsters along The King's Road.",
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'road_south',
+          label: 'Walk South toward Frostmere',
+          description: "Head back south along The King's Road toward Frostmere.",
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster on the road.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'kingsreach') {
+      const wardenDefeated = this.world.isWardenDefeated(this.state, 'ruprecht-hallow');
+      const gateOpen =
+        typeof this.world.canEnterLongStair === 'function'
+          ? this.world.canEnterLongStair(this.state)
+          : false;
+      const list = [
+        {
+          id: 'healers_hall',
+          label: "Visit Kingsreach Healer's Hall",
+          description: 'Restore your whole party to full health for a fee of ten coin.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitHealer(this.state, 'kingsreach');
+            this._emitAll(res.events);
+            this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'market_square',
+          label: 'Enter Market Square',
+          description: 'Purchase Silver Seals, Iron Seals, Clay Seals, Draughts, and Apothecary Salves.',
+          disabled: false,
+          run: () => {
+            this.subview = 'market';
+            this._emit(
+              'narration',
+              `You step into Kingsreach's Market Square with ${this.state.player.coin} coin in your purse. Royal merchants display the finest stock in the first country, including Silver Seals alongside Iron Seals, Clay Seals, Draughts, and Apothecary Salves.`
+            );
+            this._notify();
+          },
+        },
+        {
+          id: 'crest_registry',
+          label: 'Visit the Crest Registry',
+          description: 'Present your warden crests to the Royal Registrar to open the gate of The Long Stair.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitCrestRegistry(this.state);
+            this._emitAll(res.events || []);
+            if (res.newlyWitnessed) this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'challenge_warden',
+          label: wardenDefeated
+            ? 'Speak with Warden Ruprecht Hallow (Victorious)'
+            : 'Challenge Warden Ruprecht Hallow',
+          description: wardenDefeated
+            ? 'You have already earned the Dragon Crest and Eighth Binding Page.'
+            : 'Face Warden Ruprecht Hallow and his Dragon-type team for the eighth crest and eighth binding page.',
+          disabled: false,
+          run: () => {
+            const res = this.world.challengeWarden(this.state, 'ruprecht-hallow');
+            this._emitAll(res.events);
+            if (res.ok && res.encounter) {
+              this._beginBattle(res.encounter.enemyTeam, res.encounter.battleOptions);
+            } else {
+              this._notify();
+            }
+          },
+        },
+        {
+          id: 'road_north_long_stair',
+          label: gateOpen
+            ? 'Ascend The Long Stair toward Crownspire'
+            : 'Approach the Crest Gate of The Long Stair',
+          description: gateOpen
+            ? 'Pass through the open Crest Gate onto the mountain switchbacks of The Long Stair.'
+            : 'The Crest Gate requires all eight warden crests witnessed at the Kingsreach Crest Registry.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_south_kings_road',
+          label: "Walk South onto The King's Road",
+          description: "Leave Kingsreach heading south along The King's Road toward Frostmere.",
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+        {
+          id: 'open_storage',
+          label: `Open Town Vault (${this.state.storage.length} stored)`,
+          description: 'Swap or store sealed monsters inside Kingsreach.',
+          disabled: false,
+          run: () => {
+            this.subview = 'storage';
+            this._emit(
+              'narration',
+              `You open Kingsreach's seal vault; ${this.state.storage.length} sealed monster${this.state.storage.length === 1 ? '' : 's'} rest inside.`
+            );
+            this._notify();
+          },
+        },
+      ];
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'long-stair') {
+      const step = this.state.flags.roadStep || 1;
+      const total = this.world.ROAD_LENGTH || 4;
+      const list = [
+        {
+          id: 'road_north',
+          label: `Climb North toward Crownspire (Step ${step}/${total})`,
+          description: 'Ascend the granite switchbacks of The Long Stair toward Crownspire.',
+          disabled: false,
+          run: () => this._handleRoadWalk('north'),
+        },
+        {
+          id: 'road_patrol',
+          label: 'Search the Mountain Pass',
+          description: 'Seek out the strongest wild monsters prowling The Long Stair.',
+          disabled: false,
+          run: () => this._handleRoadWalk('patrol'),
+        },
+        {
+          id: 'road_south',
+          label: 'Descend South toward Kingsreach',
+          description: 'Head back down The Long Stair toward the walls of Kingsreach.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+      ];
+      const anyHurt = this.state.party.some((m) => m.hp < this.engine.getMaxHp(m));
+      if ((this.state.items.draught || 0) > 0 && anyHurt) {
+        list.push({
+          id: 'road_draught',
+          label: `Use a Draught (${this.state.items.draught} left)`,
+          description: 'Heal an injured monster on the mountain pass.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_draught';
+            this._notify();
+          },
+        });
+      }
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'crownspire') {
+      const courtStatus =
+        typeof this.world.getCourtStatus === 'function'
+          ? this.world.getCourtStatus(this.state)
+          : { allDefeated: false, nextMember: null, defeatedCount: 0, totalCount: 4 };
+      const highTamerDefeated =
+        typeof this.world.isHighTamerDefeated === 'function'
+          ? this.world.isHighTamerDefeated(this.state)
+          : false;
+
+      const list = [
+        {
+          id: 'healers_hall',
+          label: 'Visit the Court Infirmary',
+          description: 'Restore your whole party to full health at Crownspire\'s Court Infirmary for ten coin.',
+          disabled: false,
+          run: () => {
+            const res = this.world.visitHealer(this.state, 'crownspire');
+            this._emitAll(res.events);
+            this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'market_square',
+          label: 'Enter the Court Market',
+          description: 'Purchase Silver Seals, Iron Seals, Clay Seals, Draughts, and Apothecary Salves.',
+          disabled: false,
+          run: () => {
+            this.subview = 'market';
+            this._emit(
+              'narration',
+              `You step into Crownspire's Court Market with ${this.state.player.coin} coin in your purse. Royal armorers display Silver Seals, Iron Seals, Clay Seals, Draughts, and Apothecary Salves.`
+            );
+            this._notify();
+          },
+        },
+        {
+          id: 'challenge_court',
+          label: courtStatus.allDefeated
+            ? 'Speak with the Court of Four (Completed)'
+            : `Challenge ${courtStatus.nextMember ? courtStatus.nextMember.name : 'the Court of Four'} (Court ${courtStatus.defeatedCount + 1}/4)`,
+          description: courtStatus.allDefeated
+            ? 'All four seats of the Court have yielded and placed the Sovereign Seal in your keeping.'
+            : `Face ${courtStatus.nextMember ? `${courtStatus.nextMember.name}, ${courtStatus.nextMember.title} (${courtStatus.nextMember.specialty})` : 'the next seat of the Court of Four'} in the Sovereign Seal cost-test.`,
+          disabled: false,
+          run: () => {
+            const res = this.world.challengeCourtMember(this.state);
+            this._emitAll(res.events || []);
+            if (res.ok && res.encounter) {
+              this._beginBattle(res.encounter.enemyTeam, res.encounter.battleOptions);
+            } else {
+              this._notify();
+            }
+          },
+        },
+        {
+          id: 'challenge_high_tamer',
+          label: highTamerDefeated
+            ? 'Speak with High Tamer Godfrey Vane (Victorious)'
+            : 'Challenge High Tamer Godfrey Vane',
+          description: highTamerDefeated
+            ? 'You have bested the High Tamer of the Crown and opened the royal coach home.'
+            : courtStatus.allDefeated
+              ? 'Face High Tamer Godfrey Vane and his six elite monsters on the summit terrace to open the road home.'
+              : 'Defeat all four members of the Court of Four first to earn an audience with the High Tamer.',
+          disabled: false,
+          run: () => {
+            const res = this.world.challengeHighTamer(this.state);
+            this._emitAll(res.events || []);
+            if (res.ok && res.encounter) {
+              this._beginBattle(res.encounter.enemyTeam, res.encounter.battleOptions);
+            } else {
+              this._notify();
+            }
+          },
+        },
+        {
+          id: 'royal_coach_home',
+          label: highTamerDefeated
+            ? 'Board the Royal Coach Home to Hollowbrook'
+            : 'Approach the Royal Coach Gate',
+          description: highTamerDefeated
+            ? 'Ride directly home to Hollowbrook under royal escort with no wild encounters.'
+            : 'The royal coach opens once you have bested High Tamer Godfrey Vane.',
+          disabled: false,
+          run: () => {
+            const res = this.world.takeRoyalCoachHome(this.state);
+            this._emitAll(res.events || []);
+            if (res.ok) this.saveGame({ quiet: true });
+            this._notify();
+          },
+        },
+        {
+          id: 'road_south_long_stair',
+          label: 'Descend South onto The Long Stair',
+          description: 'Leave Crownspire and descend The Long Stair toward Kingsreach.',
+          disabled: false,
+          run: () => this._handleRoadWalk('south'),
+        },
+        {
+          id: 'open_storage',
+          label: `Open Royal Vault (${this.state.storage.length} stored)`,
+          description: 'Swap or store sealed monsters inside Crownspire.',
+          disabled: false,
+          run: () => {
+            this.subview = 'storage';
+            this._emit(
+              'narration',
+              `You open Crownspire's royal seal vault; ${this.state.storage.length} sealed monster${this.state.storage.length === 1 ? '' : 's'} rest inside.`
+            );
+            this._notify();
+          },
+        },
+      ];
+      const anyAfflicted = this.state.party.some((m) => m.hp > 0 && Boolean(m.status));
+      if ((this.state.items.salve || 0) > 0 && anyAfflicted) {
+        list.push({
+          id: 'road_salve',
+          label: `Use an Apothecary Salve (${this.state.items.salve} left)`,
+          description: 'Clear an active status ailment from a party monster.',
+          disabled: false,
+          run: () => {
+            this.subview = 'road_salve';
+            this._notify();
+          },
+        });
+      }
+      return list;
+    }
+
+    if (locId === 'binding-hollow') {
+      const bound = Boolean(this.state.flags.boundOneBound);
+      const list = [];
+      if (!bound) {
+        list.push({
+          id: 'begin_binding_rite',
+          label: 'Begin the Binding Rite against the Bound One',
+          description: 'Lay the eight torn pages in the stone ring, lift the Sovereign Seal, and stand until the binding closes.',
+          disabled: !this.state.party.some((m) => m.hp > 0),
+          run: () => {
+            const res = this.world.beginBindingRite(this.state);
+            this._emitAll(res.events || []);
+            if (res.ok && res.encounter) {
+              this._beginBattle(res.encounter.enemyTeam, res.encounter.battleOptions);
+            } else {
+              this._notify();
+            }
+          },
+        });
+      }
+      list.push({
+        id: 'inspect_binding_hollow',
+        label: bound ? 'Stand in the Quieted Binding Hollow' : 'Examine the Cracked Ward-Stones',
+        description: bound
+          ? 'Reflect beside the sealed stone ring behind walled Hollowbrook.'
+          : 'Inspect the ancient stone ring where the Bound One stirs beneath the hill.',
+        disabled: false,
+        run: () => {
+          const res = this.world.inspectBindingHollow(this.state);
+          this._emitAll(res.events || []);
+          this._notify();
+        },
+      });
+      list.push({
+        id: 'leave_binding_hollow',
+        label: 'Return Down the Hills to Hollowbrook',
+        description: 'Follow the hill track back down to Hollowbrook.',
+        disabled: false,
+        run: () => {
+          const res = this.world.moveTo(this.state, 'hollowbrook');
+          this._emitAll(res.events || []);
+          if (res.ok) this.saveGame({ quiet: true });
+          this._notify();
+        },
+      });
       return list;
     }
 
@@ -13216,6 +18747,555 @@ const SCENES = {
     </g>
     ${grassTufts([[22, 160], [108, 158], [212, 160], [288, 164]], '#537a42')}
   `),
+
+  // The Salt Road: a wind-swept coastal track along chalk cliffs above the
+  // grey sea, with salt-marsh pools, leaning wooden mileposts, and gulls
+  // wheeling over the foam.
+  'salt-road': SC('salt-road', `
+    <rect width="320" height="180" fill="#c7e2ee"/>
+    <circle cx="272" cy="28" r="12" fill="#fff1bd"/>
+    <rect y="78" width="320" height="44" fill="#6b9db8"/>
+    <path d="M0 92 q22 -3 44 0 t44 0 t44 0 t44 0 t44 0 t44 0 t44 0" stroke="#a6cde0" stroke-width="2" fill="none" opacity="0.75"/>
+    <path d="M0 106 Q 74 88 158 102 Q 238 92 320 104 L320 130 L0 130 Z" fill="#9fb891"/>
+    <rect y="122" width="320" height="58" fill="#9eb582"/>
+    <path d="M120 180 L158 106 L176 106 L216 180 Z" fill="#d4ccb4"/>
+    <ellipse cx="56" cy="148" rx="34" ry="10" fill="#6c9db4"/>
+    <ellipse cx="268" cy="154" rx="32" ry="9" fill="#6c9db4"/>
+    <g stroke="#e8edf0" stroke-width="1.8" fill="none" stroke-linecap="round">
+      <path d="M56 38 q6 -6 12 0 q6 -6 12 0"/>
+      <path d="M128 30 q5 -5 10 0 q5 -5 10 0"/>
+      <path d="M204 44 q6 -6 12 0 q6 -6 12 0"/>
+    </g>
+    <rect x="218" y="124" width="6" height="22" fill="#7c684c" transform="rotate(8 221 135)"/>
+    ${grassTufts([[18, 162], [88, 166], [234, 168], [292, 164]], '#6a8756')}
+  `),
+
+  // Gullhaven: a walled coastal harbor town with tide-carved sea gate,
+  // stone seawall, beacon tower, timber quays, moored Tidewater ferry,
+  // and gulls circling above the harbor basin.
+  gullhaven: SC('gullhaven', `
+    <rect width="320" height="180" fill="#b7d9ec"/>
+    <circle cx="40" cy="24" r="12" fill="#ffecb3"/>
+    <rect y="132" width="320" height="48" fill="#4f83a3"/>
+    <path d="M0 146 q24 -3 48 0 t48 0 t48 0 t48 0 t48 0 t48 0" stroke="#8cb8d1" stroke-width="2" fill="none" opacity="0.75"/>
+    <g>
+      <rect x="14" y="88" width="292" height="46" fill="#9a9c96"/>
+      <path d="M14 88 h18 v-7 h14 v7 h18 v-7 h14 v7 h18 v-7 h14 v7 h18 v-7 h14 v7 h18 v-7 h14 v7 h18 v-7 h14 v7 h18 v-7 h14 v7 h18 v-7 h14 v7" fill="#9a9c96"/>
+      <rect x="262" y="42" width="26" height="92" fill="#a8aaa4"/>
+      <path d="M256 44 L275 26 L294 44 Z" fill="#4d6073"/>
+      <circle cx="275" cy="54" r="5" fill="#ffe073"/>
+      <path d="M138 134 v-26 a22 22 0 0 1 44 0 v26 Z" fill="#2c333b"/>
+      <rect x="44" y="68" width="46" height="24" fill="#d9ccb0"/>
+      <path d="M38 70 L67 52 L96 70 Z" fill="#4d6073"/>
+      <rect x="196" y="70" width="48" height="22" fill="#d1c4a8"/>
+      <path d="M190 72 L220 54 L250 72 Z" fill="#6b523b"/>
+    </g>
+    <g>
+      <rect x="24" y="132" width="96" height="8" fill="#7c6244"/>
+      <rect x="34" y="140" width="6" height="18" fill="#59452f"/>
+      <rect x="70" y="140" width="6" height="18" fill="#59452f"/>
+      <rect x="106" y="140" width="6" height="18" fill="#59452f"/>
+    </g>
+    <g>
+      <path d="M186 154 L256 154 L246 168 L196 168 Z" fill="#6e4b30"/>
+      <rect x="218" y="120" width="4" height="34" fill="#523824"/>
+      <path d="M222 122 L248 144 L222 146 Z" fill="#ede4d1"/>
+    </g>
+    <g stroke="#f0f4f7" stroke-width="1.8" fill="none" stroke-linecap="round">
+      <path d="M98 34 q5 -5 10 0 q5 -5 10 0"/>
+      <path d="M156 26 q6 -6 12 0 q6 -6 12 0"/>
+    </g>
+  `),
+
+  // The Tidewater: open rocky coastal shallows and deep green-blue swells
+  // beyond Gullhaven's breakwater, with the timber ferry prow, sea foam,
+  // jutting reefs, and dark shapes drifting below the surface.
+  tidewater: SC('tidewater', `
+    <rect width="320" height="180" fill="#a8cee0"/>
+    <circle cx="268" cy="28" r="13" fill="#fff0ba"/>
+    <rect y="70" width="320" height="110" fill="#3a6e8c"/>
+    <rect y="114" width="320" height="66" fill="#2d5a75"/>
+    <path d="M0 84 q26 -5 52 0 t52 0 t52 0 t52 0 t52 0 t52 0 t52 0" stroke="#7cb2cc" stroke-width="2.4" fill="none"/>
+    <path d="M0 108 q24 -6 48 0 t48 0 t48 0 t48 0 t48 0 t48 0 t48 0" stroke="#6aa0bd" stroke-width="2.6" fill="none"/>
+    <path d="M0 136 q28 -6 56 0 t56 0 t56 0 t56 0 t56 0 t56 0" stroke="#5b91ad" stroke-width="2.6" fill="none"/>
+    <ellipse cx="164" cy="144" rx="46" ry="12" fill="#1d3c4f" opacity="0.65"/>
+    <g fill="#5b6669">
+      <path d="M214 114 L232 88 L254 114 Z"/>
+      <path d="M244 114 L264 96 L282 114 Z"/>
+      <path d="M36 98 L48 84 L62 98 Z"/>
+    </g>
+    <g>
+      <path d="M0 144 L96 156 L82 180 L0 180 Z" fill="#6b4a2e"/>
+      <path d="M0 144 L96 156" stroke="#8f6944" stroke-width="4"/>
+      <rect x="26" y="106" width="5" height="44" fill="#523722"/>
+      <path d="M31 110 L76 136 L31 142 Z" fill="#efe6d3"/>
+    </g>
+    <g stroke="#f0f5f7" stroke-width="1.8" fill="none" stroke-linecap="round">
+      <path d="M126 38 q6 -6 12 0 q6 -6 12 0"/>
+      <path d="M188 46 q5 -5 10 0 q5 -5 10 0"/>
+    </g>
+  `),
+
+  // The Iron Road: a rugged hill track of rust-red gravel climbing past
+  // dark slate crags, stacked ore cairns, and distant iron-mill smoke.
+  'iron-road': SC('iron-road', `
+    <rect width="320" height="180" fill="#c9ced4"/>
+    <circle cx="54" cy="28" r="12" fill="#f5dfb0"/>
+    <path d="M0 98 L68 58 L134 92 L206 54 L274 86 L320 68 L320 130 L0 130 Z" fill="#6f7378"/>
+    <path d="M0 112 Q 90 96 184 108 Q 256 98 320 110 L320 180 L0 180 Z" fill="#827468"/>
+    <path d="M124 180 L158 104 L176 104 L212 180 Z" fill="#a67c63"/>
+    <path d="M144 166 L166 112 M176 168 L172 112" stroke="#855f49" stroke-width="2" fill="none" opacity="0.7"/>
+    <g fill="#595d61">
+      <path d="M18 148 L42 114 L68 148 Z"/>
+      <path d="M250 150 L278 112 L308 150 Z"/>
+    </g>
+    <g fill="#8c543e">
+      <ellipse cx="94" cy="146" rx="10" ry="6"/>
+      <ellipse cx="94" cy="139" rx="7" ry="4.5"/>
+      <ellipse cx="94" cy="134" rx="4.5" ry="3"/>
+      <ellipse cx="234" cy="148" rx="9" ry="5.5"/>
+    </g>
+    <path d="M236 52 q-6 -10 4 -16 q8 -6 4 -14" stroke="#a6aeb5" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.65"/>
+  `),
+
+  // Ironholt: a stout dark-stone walled mining town against craggy hills,
+  // iron-bound gate, smoking forge chimneys with amber hearth glow, and
+  // timbered smithy roofs.
+  ironholt: SC('ironholt', `
+    <rect width="320" height="180" fill="#bac1c9"/>
+    <path d="M0 94 L62 56 L138 86 L218 52 L288 82 L320 66 L320 124 L0 124 Z" fill="#63686e"/>
+    <rect y="128" width="320" height="52" fill="#7a7066"/>
+    <path d="M132 180 L146 134 L174 134 L188 180 Z" fill="#9c7e68"/>
+    <g>
+      <rect x="44" y="48" width="14" height="44" fill="#525559"/>
+      <path d="M51 44 q-5 -10 3 -16 q8 -6 3 -14" stroke="#dde1e6" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.7"/>
+      <rect x="256" y="44" width="14" height="48" fill="#525559"/>
+      <path d="M263 40 q-5 -10 4 -16 q7 -6 2 -14" stroke="#dde1e6" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.7"/>
+    </g>
+    <g>
+      <rect x="10" y="90" width="300" height="46" fill="#6e7175"/>
+      <path d="M10 90 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h14" fill="#6e7175"/>
+      <path d="M136 136 v-28 a24 24 0 0 1 48 0 v28 Z" fill="#292a2e"/>
+      <path d="M136 136 v-28 a24 24 0 0 1 48 0 v28" fill="none" stroke="#42444a" stroke-width="4"/>
+      <rect x="40" y="106" width="22" height="14" fill="#e67e22"/>
+      <rect x="44" y="110" width="14" height="8" fill="#ffd966"/>
+      <rect x="252" y="106" width="22" height="14" fill="#e67e22"/>
+      <rect x="256" y="110" width="14" height="8" fill="#ffd966"/>
+    </g>
+    <g fill="#45474d">
+      <rect x="74" y="146" width="24" height="8"/>
+      <rect x="82" y="154" width="10" height="8"/>
+      <rect x="226" y="148" width="22" height="12"/>
+    </g>
+  `),
+
+  // The Ironholt Mine Head: heavy oak pit-frame and hoist wheel over the
+  // timbered dark shaft of the Kobold Deep, flanked by ore-cart rails and
+  // warm oil lanterns.
+  'mine-head': SC('mine-head', `
+    <rect width="320" height="180" fill="#9ea6b0"/>
+    <path d="M0 108 L54 44 L148 36 L248 48 L320 96 L320 180 L0 180 Z" fill="#5b6066"/>
+    <rect y="132" width="320" height="48" fill="#6e6860"/>
+    <g>
+      <path d="M108 138 v-44 a52 44 0 0 1 104 0 v44 Z" fill="#1d1e22"/>
+      <rect x="102" y="56" width="10" height="82" fill="#6e4f30"/>
+      <rect x="208" y="56" width="10" height="82" fill="#6e4f30"/>
+      <rect x="96" y="52" width="128" height="12" fill="#593f25"/>
+      <line x1="160" y1="64" x2="160" y2="112" stroke="#8b8e94" stroke-width="2.4"/>
+      <circle cx="160" cy="46" r="14" fill="none" stroke="#45484f" stroke-width="3.5"/>
+      <path d="M160 32 v28 M146 46 h28" stroke="#45484f" stroke-width="2"/>
+      <rect x="144" y="106" width="32" height="28" fill="none" stroke="#7c8087" stroke-width="3"/>
+      <path d="M152 106 v28 M160 106 v28 M168 106 v28" stroke="#62656b" stroke-width="2"/>
+    </g>
+    <g>
+      <circle cx="96" cy="96" r="7" fill="#ffd966" opacity="0.45"/>
+      <circle cx="96" cy="96" r="3.5" fill="#fff0a6"/>
+      <circle cx="224" cy="96" r="7" fill="#ffd966" opacity="0.45"/>
+      <circle cx="224" cy="96" r="3.5" fill="#fff0a6"/>
+    </g>
+    <g stroke="#45484f" stroke-width="3">
+      <line x1="126" y1="180" x2="146" y2="138"/>
+      <line x1="194" y1="180" x2="174" y2="138"/>
+    </g>
+    <g stroke="#593f25" stroke-width="3">
+      <line x1="138" y1="148" x2="182" y2="148"/>
+      <line x1="132" y1="160" x2="188" y2="160"/>
+      <line x1="126" y1="172" x2="194" y2="172"/>
+    </g>
+  `),
+
+  // The Kobold Deep: subterranean mine gallery beneath Ironholt — heavy
+  // timber pit-props receding into cavern darkness, swaying oil lanterns,
+  // rusted ore-cart tracks, an abandoned snapping chest, and a distant
+  // glint of gold in the deepest dark.
+  'kobold-deep': SC('kobold-deep', `
+    <rect width="320" height="180" fill="#232229"/>
+    <path d="M0 0 L320 0 L320 132 L254 116 L244 48 L76 48 L66 116 L0 132 Z" fill="#35323b"/>
+    <path d="M76 48 L244 48 L224 120 L96 120 Z" fill="#18171d"/>
+    <rect y="120" width="320" height="60" fill="#3d3735"/>
+    <g fill="#593f25">
+      <rect x="44" y="20" width="14" height="114"/>
+      <rect x="262" y="20" width="14" height="114"/>
+      <rect x="38" y="18" width="244" height="14"/>
+      <rect x="92" y="48" width="10" height="76"/>
+      <rect x="218" y="48" width="10" height="76"/>
+      <rect x="88" y="46" width="144" height="10"/>
+    </g>
+    <g>
+      <circle cx="66" cy="68" r="14" fill="#ffb84d" opacity="0.22"/>
+      <circle cx="66" cy="68" r="5" fill="#ffd966"/>
+      <circle cx="254" cy="68" r="14" fill="#ffb84d" opacity="0.22"/>
+      <circle cx="254" cy="68" r="5" fill="#ffd966"/>
+    </g>
+    <g stroke="#6c7078" stroke-width="3">
+      <line x1="94" y1="180" x2="140" y2="120"/>
+      <line x1="226" y1="180" x2="180" y2="120"/>
+    </g>
+    <g stroke="#4f3924" stroke-width="3">
+      <line x1="126" y1="136" x2="194" y2="136"/>
+      <line x1="114" y1="152" x2="206" y2="152"/>
+      <line x1="102" y1="168" x2="218" y2="168"/>
+    </g>
+    <g>
+      <rect x="228" y="138" width="28" height="18" rx="2" fill="#6e4b2c"/>
+      <rect x="228" y="134" width="28" height="6" rx="2" fill="#523720"/>
+      <rect x="239" y="138" width="6" height="6" fill="#c9a227"/>
+    </g>
+    <g fill="#e0b84c">
+      <circle cx="152" cy="116" r="2.2"/><circle cx="160" cy="114" r="2.6"/><circle cx="167" cy="117" r="2"/>
+    </g>
+  `),
+
+  // The Ashen Downs: burned rolling downs under a low smoky dusk sky,
+  // blackened hawthorn stumps, soot-dusted cart track, and faint ember
+  // glows smoldering in the scorched hollows.
+  'ashen-downs': SC('ashen-downs', `
+    <rect width="320" height="180" fill="#8f7872"/>
+    <rect y="0" width="320" height="70" fill="#a88476" opacity="0.55"/>
+    <circle cx="256" cy="34" r="14" fill="#f0b67f"/>
+    <path d="M0 98 Q 76 74 162 92 Q 242 78 320 96 L320 132 L0 132 Z" fill="#5c5250"/>
+    <rect y="122" width="320" height="58" fill="#4f4948"/>
+    <path d="M124 180 L158 104 L176 104 L212 180 Z" fill="#7c7370"/>
+    <g fill="#2b2728">
+      <path d="M44 134 L48 92 L54 92 L58 134 Z"/>
+      <path d="M48 106 L34 94 M54 102 L68 90" stroke="#2b2728" stroke-width="3" stroke-linecap="round"/>
+      <path d="M258 136 L262 96 L268 96 L272 136 Z"/>
+      <path d="M262 110 L248 98 M268 106 L282 96" stroke="#2b2728" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g fill="#e67339" opacity="0.85">
+      <ellipse cx="86" cy="148" rx="9" ry="3"/>
+      <ellipse cx="234" cy="156" rx="11" ry="3.2"/>
+      <circle cx="106" cy="126" r="1.8"/><circle cx="204" cy="118" r="1.6"/><circle cx="136" cy="84" r="1.4"/>
+    </g>
+    <g fill="#8c8482" opacity="0.55">
+      <ellipse cx="52" cy="162" rx="22" ry="6"/>
+      <ellipse cx="274" cy="168" rx="26" ry="7"/>
+    </g>
+  `),
+
+  // Barrowgate: a quiet walled town of pale limestone perched beside the
+  // ancient barrows — intact pale-stone walls, lantern-lit watchtowers,
+  // steep slate roofs, iron-bound gate, and mossy standing stones outside.
+  barrowgate: SC('barrowgate', `
+    <rect width="320" height="180" fill="#8fa2b5"/>
+    <circle cx="276" cy="28" r="11" fill="#f5efd6"/>
+    <path d="M0 102 Q 86 86 176 98 Q 254 88 320 100 L320 128 L0 128 Z" fill="#63736b"/>
+    <rect y="126" width="320" height="54" fill="#6f7d6e"/>
+    <path d="M134 180 L148 134 L172 134 L186 180 Z" fill="#a8a498"/>
+    <g>
+      <path d="M46 90 L66 60 L86 90 Z" fill="#464d59"/>
+      <path d="M132 88 L160 52 L188 88 Z" fill="#3f4652"/>
+      <path d="M234 90 L254 62 L274 90 Z" fill="#464d59"/>
+    </g>
+    <g>
+      <rect x="14" y="90" width="292" height="46" fill="#c7c4b8"/>
+      <path d="M14 90 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h12" fill="#c7c4b8"/>
+      <rect x="18" y="64" width="26" height="72" fill="#d4d1c5"/>
+      <path d="M14 66 L31 46 L48 66 Z" fill="#464d59"/>
+      <circle cx="31" cy="84" r="4" fill="#ffd973"/>
+      <rect x="276" y="64" width="26" height="72" fill="#d4d1c5"/>
+      <path d="M272 66 L289 46 L306 66 Z" fill="#464d59"/>
+      <circle cx="289" cy="84" r="4" fill="#ffd973"/>
+      <path d="M138 136 v-28 a22 22 0 0 1 44 0 v28 Z" fill="#2a2d33"/>
+      <path d="M138 136 v-28 a22 22 0 0 1 44 0 v28" fill="none" stroke="#8d8b80" stroke-width="3"/>
+      <circle cx="132" cy="112" r="4.5" fill="#ffd973" opacity="0.75"/>
+      <circle cx="188" cy="112" r="4.5" fill="#ffd973" opacity="0.75"/>
+    </g>
+    <g fill="#9e9c91">
+      <path d="M48 164 L52 142 L62 144 L64 164 Z"/>
+      <path d="M254 166 L258 140 L268 142 L270 166 Z"/>
+    </g>
+  `),
+
+  // The Fields of the Dead: mist-wrapped graveyard outside Barrowgate's
+  // pale stone wall under a cold moon — grassy burial barrows, leaning
+  // headstones, dark yew trees, iron postern gate, and pale wisps.
+  'fields-of-the-dead': SC('fields-of-the-dead', `
+    <rect width="320" height="180" fill="#2c3545"/>
+    <circle cx="262" cy="32" r="14" fill="#edf2fa"/>
+    <circle cx="262" cy="32" r="22" fill="#edf2fa" opacity="0.14"/>
+    <rect x="0" y="72" width="74" height="44" fill="#7d8187"/>
+    <path d="M0 72 h12 v-6 h10 v6 h12 v-6 h10 v6 h12 v-6 h10 v6 h8" fill="#7d8187"/>
+    <path d="M26 116 v-22 a12 12 0 0 1 24 0 v22 Z" fill="#1b1f26"/>
+    <path d="M0 118 Q 92 88 188 110 Q 258 92 320 112 L320 180 L0 180 Z" fill="#3a4a42"/>
+    <ellipse cx="148" cy="128" rx="64" ry="22" fill="#314038"/>
+    <ellipse cx="266" cy="134" rx="52" ry="18" fill="#2b3831"/>
+    <g fill="#1f2924">
+      <path d="M210 114 L222 66 L234 114 Z"/>
+      <path d="M286 118 L296 74 L306 118 Z"/>
+    </g>
+    <g fill="#9da3a8">
+      <path d="M74 152 v-18 a7 7 0 0 1 14 0 v18 Z"/>
+      <path d="M126 146 v-20 a8 8 0 0 1 16 0 v20 Z" transform="rotate(-6 134 140)"/>
+      <path d="M188 154 v-18 a7 7 0 0 1 14 0 v18 Z" transform="rotate(5 195 148)"/>
+      <path d="M244 160 v-18 a7 7 0 0 1 14 0 v18 Z"/>
+    </g>
+    <g fill="#b8d0dc" opacity="0.22">
+      <ellipse cx="96" cy="158" rx="76" ry="10"/>
+      <ellipse cx="232" cy="166" rx="84" ry="11"/>
+    </g>
+    <g>
+      <circle cx="164" cy="102" r="8" fill="#9de3f0" opacity="0.3"/>
+      <circle cx="164" cy="102" r="3.4" fill="#e6fbff"/>
+      <circle cx="232" cy="120" r="6" fill="#9de3f0" opacity="0.28"/>
+      <circle cx="232" cy="120" r="2.6" fill="#e6fbff"/>
+    </g>
+  `),
+
+  // The White Waste: wind-scoured snow wilds between Barrowgate and
+  // Frostmere — pale winter sun, frost-white ridges, snow-heavy pines,
+  // blue drift shadows, and wide tracks curving across the snow.
+  'white-waste': SC('white-waste', `
+    <rect width="320" height="180" fill="#c7dbe8"/>
+    <circle cx="258" cy="30" r="13" fill="#f7fbff"/>
+    <path d="M0 92 L58 58 L118 86 L184 52 L252 82 L320 62 L320 116 L0 116 Z" fill="#a4bfd4"/>
+    <path d="M0 112 Q 86 96 172 110 Q 248 98 320 112 L320 180 L0 180 Z" fill="#eef5fa"/>
+    <path d="M0 132 Q 74 122 152 138 Q 232 126 320 140 L320 180 L0 180 Z" fill="#dceaf4"/>
+    <g>
+      <path d="M28 124 L42 84 L56 124 Z" fill="#3b5463"/>
+      <path d="M32 104 L42 84 L52 104 Z" fill="#f2f8fc"/>
+      <path d="M262 128 L278 80 L294 128 Z" fill="#364d5c"/>
+      <path d="M267 104 L278 80 L289 104 Z" fill="#f2f8fc"/>
+      <path d="M226 118 L236 92 L246 118 Z" fill="#466170"/>
+      <path d="M229 105 L236 92 L243 105 Z" fill="#f2f8fc"/>
+    </g>
+    <g fill="#9ab5c9">
+      <ellipse cx="136" cy="168" rx="6" ry="3.2"/>
+      <ellipse cx="152" cy="158" rx="5.5" ry="3"/>
+      <ellipse cx="144" cy="146" rx="5" ry="2.6"/>
+      <ellipse cx="160" cy="136" rx="4.5" ry="2.4"/>
+      <ellipse cx="154" cy="126" rx="4" ry="2"/>
+      <ellipse cx="168" cy="118" rx="3.4" ry="1.8"/>
+    </g>
+  `),
+
+  // Frostmere: high-walled northern town beside a wind-scoured frozen mere —
+  // pale ice sheet in front, stone walls with snow-capped battlements, steep
+  // winter roofs, and a tall stone beacon tower with a burning fire-cresset.
+  frostmere: SC('frostmere', `
+    <rect width="320" height="180" fill="#a8c2d9"/>
+    <path d="M0 84 L74 52 L148 80 L228 48 L320 76 L320 112 L0 112 Z" fill="#829fb8"/>
+    <rect y="128" width="320" height="52" fill="#cde3f0"/>
+    <path d="M24 148 L96 144 M186 154 L278 148 M72 164 L148 162" stroke="#f5fbff" stroke-width="2" opacity="0.7"/>
+    <path d="M132 180 L146 130 L174 130 L188 180 Z" fill="#cfd6dc"/>
+    <g>
+      <path d="M56 88 L76 58 L96 88 Z" fill="#465869"/>
+      <path d="M62 78 L76 58 L90 78 Z" fill="#eef6fc"/>
+      <path d="M130 88 L160 50 L190 88 Z" fill="#3d4e5e"/>
+      <path d="M138 76 L160 50 L182 76 Z" fill="#eef6fc"/>
+      <rect x="242" y="34" width="24" height="58" fill="#8b96a1"/>
+      <rect x="238" y="30" width="32" height="8" fill="#6b7782"/>
+      <circle cx="254" cy="24" r="12" fill="#ff9e42" opacity="0.32"/>
+      <path d="M248 30 Q 254 14 260 30 Z" fill="#ffae38"/>
+      <path d="M251 30 Q 254 20 257 30 Z" fill="#fff099"/>
+    </g>
+    <g>
+      <rect x="18" y="88" width="284" height="44" fill="#9ea8b3"/>
+      <path d="M18 88 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h10" fill="#9ea8b3"/>
+      <rect x="18" y="84" width="284" height="5" fill="#edf5fb"/>
+      <path d="M138 132 v-28 a22 22 0 0 1 44 0 v28 Z" fill="#333e4a"/>
+      <path d="M138 132 v-28 a22 22 0 0 1 44 0 v28" fill="none" stroke="#6d7a87" stroke-width="3"/>
+    </g>
+  `),
+
+  // The King's Road: broad cobbled royal highway between Frostmere and
+  // Kingsreach — high mountains ahead, snow-dusted oaks along the verge,
+  // carved stone mile-pillars, and tidy royal cobblestones.
+  'kings-road': SC('kings-road', `
+    <rect width="320" height="180" fill="#9ebad1"/>
+    <circle cx="62" cy="34" r="14" fill="#faecc8"/>
+    <path d="M0 98 L68 54 L134 86 L204 42 L274 78 L320 58 L320 116 L0 116 Z" fill="#738ca1"/>
+    <path d="M184 56 L204 42 L224 56 Z" fill="#eef4f8"/>
+    <rect y="112" width="320" height="68" fill="#7d8f78"/>
+    <path d="M98 180 L146 112 L174 112 L222 180 Z" fill="#9e9b92"/>
+    <g stroke="#7a7770" stroke-width="1.5" opacity="0.65">
+      <line x1="138" y1="126" x2="182" y2="126"/>
+      <line x1="128" y1="142" x2="192" y2="142"/>
+      <line x1="116" y1="160" x2="204" y2="160"/>
+    </g>
+    <g>
+      <rect x="44" y="96" width="8" height="36" fill="#594534"/>
+      <circle cx="48" cy="86" r="22" fill="#4f6b52"/>
+      <path d="M32 76 Q 48 64 64 76 Z" fill="#e6f0f5"/>
+      <rect x="268" y="98" width="8" height="36" fill="#594534"/>
+      <circle cx="272" cy="88" r="22" fill="#466149"/>
+      <path d="M256 78 Q 272 66 288 78 Z" fill="#e6f0f5"/>
+    </g>
+    <g fill="#c9c6bc">
+      <rect x="92" y="128" width="12" height="24" rx="2"/>
+      <path d="M90 128 L98 120 L106 128 Z"/>
+      <rect x="216" y="128" width="12" height="24" rx="2"/>
+      <path d="M214 128 L222 120 L230 128 Z"/>
+    </g>
+  `),
+
+  // Kingsreach: the frontier royal citadel at the foot of the high peaks —
+  // pale limestone curtain walls, twin bannered gate towers, royal crimson
+  // standards, cobbled forecourt, and high mountain peaks rising behind.
+  kingsreach: SC('kingsreach', `
+    <rect width="320" height="180" fill="#8faed1"/>
+    <path d="M0 92 L58 44 L126 82 L196 32 L266 74 L320 46 L320 112 L0 112 Z" fill="#688099"/>
+    <path d="M174 49 L196 32 L218 49 Z" fill="#f0f5fa"/>
+    <rect y="128" width="320" height="52" fill="#8a8c84"/>
+    <path d="M124 180 L144 132 L176 132 L196 180 Z" fill="#b8b4a6"/>
+    <g>
+      <rect x="74" y="64" width="32" height="30" fill="#d4cfc2"/>
+      <path d="M70 66 L90 44 L110 66 Z" fill="#7a2c2c"/>
+      <rect x="214" y="64" width="32" height="30" fill="#d4cfc2"/>
+      <path d="M210 66 L230 44 L250 66 Z" fill="#7a2c2c"/>
+      <rect x="132" y="54" width="56" height="40" fill="#ded9cc"/>
+      <path d="M126 56 L160 28 L194 56 Z" fill="#8c3030"/>
+    </g>
+    <g>
+      <rect x="14" y="88" width="292" height="48" fill="#cdc8ba"/>
+      <path d="M14 88 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h18 v-8 h14 v8 h12" fill="#cdc8ba"/>
+      <rect x="18" y="60" width="28" height="76" fill="#dad5c8"/>
+      <rect x="274" y="60" width="28" height="76" fill="#dad5c8"/>
+      <path d="M134 136 v-30 a26 26 0 0 1 52 0 v30 Z" fill="#2c2f36"/>
+      <path d="M134 136 v-30 a26 26 0 0 1 52 0 v30" fill="none" stroke="#8a8579" stroke-width="3.5"/>
+    </g>
+    <g>
+      <rect x="27" y="80" width="10" height="26" fill="#a62b2b"/>
+      <path d="M27 106 L32 114 L37 106 Z" fill="#a62b2b"/>
+      <circle cx="32" cy="92" r="3" fill="#e6c35c"/>
+      <rect x="283" y="80" width="10" height="26" fill="#a62b2b"/>
+      <path d="M283 106 L288 114 L293 106 Z" fill="#a62b2b"/>
+      <circle cx="288" cy="92" r="3" fill="#e6c35c"/>
+    </g>
+  `),
+
+  // The Long Stair: high mountain pass climbing in granite switchbacks from
+  // the Crest Gate toward the clouds — sheer dark crags, hewn stone steps,
+  // iron parapet chains, and mist drifting below the ledges.
+  'long-stair': SC('long-stair', `
+    <rect width="320" height="180" fill="#6f87a3"/>
+    <ellipse cx="74" cy="48" rx="54" ry="14" fill="#dbe6f2" opacity="0.55"/>
+    <ellipse cx="254" cy="60" rx="60" ry="14" fill="#dbe6f2" opacity="0.45"/>
+    <path d="M0 180 L0 48 L88 92 L134 180 Z" fill="#46505c"/>
+    <path d="M320 180 L320 34 L224 88 L178 180 Z" fill="#3c4550"/>
+    <path d="M116 180 L146 62 L174 62 L204 180 Z" fill="#9ea3a8"/>
+    <g stroke="#646a70" stroke-width="2">
+      <line x1="144" y1="74" x2="176" y2="74"/>
+      <line x1="140" y1="88" x2="180" y2="88"/>
+      <line x1="136" y1="102" x2="184" y2="102"/>
+      <line x1="132" y1="118" x2="188" y2="118"/>
+      <line x1="128" y1="134" x2="192" y2="134"/>
+      <line x1="124" y1="152" x2="196" y2="152"/>
+      <line x1="120" y1="170" x2="200" y2="170"/>
+    </g>
+    <g stroke="#2a2f36" stroke-width="2.5" fill="none">
+      <line x1="114" y1="180" x2="144" y2="62"/>
+      <line x1="206" y1="180" x2="176" y2="62"/>
+    </g>
+    <path d="M138 64 v-18 a22 22 0 0 1 44 0 v18" fill="none" stroke="#c7ccd1" stroke-width="5"/>
+    <ellipse cx="160" cy="176" rx="140" ry="12" fill="#cfdbe8" opacity="0.28"/>
+  `),
+
+  // Crownspire (full royal capital): soaring white limestone spires,
+  // central arched Hall of the Court of Four, Court Infirmary cupola on
+  // the west terrace, Court Market crimson-and-gold awnings on the east,
+  // high royal banners, alpine cloud bank below, and cobbled royal plaza.
+  crownspire: SC('crownspire', `
+    <rect width="320" height="180" fill="#7aa2cf"/>
+    <circle cx="272" cy="28" r="14" fill="#fff2cc"/>
+    <g fill="#eef4fa" opacity="0.72">
+      <ellipse cx="48" cy="128" rx="64" ry="16"/>
+      <ellipse cx="274" cy="130" rx="68" ry="16"/>
+    </g>
+    <g>
+      <rect x="20" y="88" width="56" height="44" fill="#dcd7ca"/>
+      <path d="M24 88 a24 18 0 0 1 48 0 Z" fill="#4f6d7a"/>
+      <circle cx="48" cy="68" r="3.2" fill="#e8c55a"/>
+      <rect x="38" y="108" width="20" height="24" rx="10" fill="#2f3a47"/>
+      <rect x="46" y="96" width="4" height="10" fill="#c94a4a"/>
+      <rect x="43" y="99" width="10" height="4" fill="#c94a4a"/>
+    </g>
+    <g>
+      <rect x="86" y="58" width="24" height="74" fill="#d9d5c9"/>
+      <path d="M82 60 L98 30 L114 60 Z" fill="#3a4c6b"/>
+      <rect x="210" y="58" width="24" height="74" fill="#d9d5c9"/>
+      <path d="M206 60 L222 30 L238 60 Z" fill="#3a4c6b"/>
+      <rect x="118" y="40" width="84" height="92" fill="#ece8dc"/>
+      <path d="M112 42 L160 10 L208 42 Z" fill="#2d3e5c"/>
+      <circle cx="160" cy="10" r="3.5" fill="#e8c55a"/>
+      <path d="M138 132 v-34 a22 22 0 0 1 44 0 v34 Z" fill="#262e3d"/>
+      <path d="M138 132 v-34 a22 22 0 0 1 44 0 v34" fill="none" stroke="#c9b88a" stroke-width="3"/>
+      <circle cx="160" cy="60" r="8" fill="#526a94"/>
+      <circle cx="160" cy="60" r="4" fill="#f7df94"/>
+    </g>
+    <g>
+      <rect x="242" y="94" width="60" height="38" fill="#dad5c7"/>
+      <path d="M238 94 L272 78 L306 94 Z" fill="#9c2f2f"/>
+      <path d="M242 94 h12 v8 h-12 Z M266 94 h12 v8 h-12 Z M290 94 h12 v8 h-12 Z" fill="#e8c55a"/>
+      <rect x="254" y="110" width="14" height="22" fill="#47382c"/>
+      <rect x="276" y="110" width="14" height="22" fill="#47382c"/>
+    </g>
+    <rect y="132" width="320" height="48" fill="#c7c2b4"/>
+    <rect y="128" width="320" height="6" fill="#ded9cc"/>
+    <path d="M122 180 L142 134 L178 134 L198 180 Z" fill="#b3ae9f"/>
+    <g>
+      <rect x="94" y="76" width="8" height="22" fill="#a82c2c"/>
+      <path d="M94 98 L98 104 L102 98 Z" fill="#a82c2c"/>
+      <circle cx="98" cy="85" r="2.2" fill="#e8c55a"/>
+      <rect x="218" y="76" width="8" height="22" fill="#a82c2c"/>
+      <path d="M218 98 L222 104 L226 98 Z" fill="#a82c2c"/>
+      <circle cx="222" cy="85" r="2.2" fill="#e8c55a"/>
+    </g>
+  `),
+
+  // The Binding Hollow: sunken stone ring hidden in the twilight hills
+  // behind Hollowbrook — starlit indigo sky, dark rolling hill silhouettes,
+  // eight ancient standing ward-stones arranged around a sunken basin,
+  // faint pale-gold geometric ward rings, and a deep central fissure.
+  'binding-hollow': SC('binding-hollow', `
+    <rect width="320" height="180" fill="#1e2638"/>
+    <g fill="#e8eef7" opacity="0.75">
+      <circle cx="42" cy="24" r="1.3"/><circle cx="88" cy="18" r="1.1"/><circle cx="144" cy="28" r="1.4"/>
+      <circle cx="212" cy="20" r="1.2"/><circle cx="268" cy="30" r="1.5"/><circle cx="296" cy="16" r="1"/>
+      <circle cx="182" cy="14" r="1"/>
+    </g>
+    <circle cx="256" cy="40" r="11" fill="#f0e8c9" opacity="0.9"/>
+    <path d="M0 98 Q 74 62 160 88 Q 246 60 320 96 L320 132 L0 132 Z" fill="#2c3845"/>
+    <rect y="114" width="320" height="66" fill="#324038"/>
+    <ellipse cx="160" cy="148" rx="112" ry="26" fill="#232d29"/>
+    <ellipse cx="160" cy="148" rx="84" ry="18" fill="none" stroke="#d8c07a" stroke-width="1.6" stroke-dasharray="6 5" opacity="0.65"/>
+    <path d="M126 150 L146 144 L162 152 L178 145 L196 150 L176 156 L158 149 L142 156 Z" fill="#10141c"/>
+    <ellipse cx="160" cy="150" rx="28" ry="6" fill="#6b8eb8" opacity="0.22"/>
+    <g fill="#7c828a">
+      <path d="M46 148 L52 94 L66 96 L68 148 Z"/>
+      <path d="M84 134 L89 96 L100 98 L102 134 Z"/>
+      <path d="M124 126 L128 96 L138 98 L140 126 Z"/>
+      <path d="M180 126 L182 98 L192 96 L196 126 Z"/>
+      <path d="M218 134 L220 98 L231 96 L236 134 Z"/>
+      <path d="M252 148 L254 96 L268 94 L274 148 Z"/>
+      <path d="M74 166 L78 136 L90 138 L92 166 Z"/>
+      <path d="M228 166 L230 138 L242 136 L246 166 Z"/>
+    </g>
+    <g stroke="#e8cf80" stroke-width="1.6" opacity="0.7" fill="none">
+      <path d="M58 112 v18 M94 108 v14 M133 106 v12 M187 106 v12 M225 108 v14 M262 112 v18"/>
+      <circle cx="83" cy="150" r="3"/><circle cx="237" cy="150" r="3"/>
+    </g>
+  `),
 };
 
 function getScene(placeId) {
@@ -13367,6 +19447,484 @@ const CRY_RECIPES = {
     { freq: 760, endFreq: 1010, duration: 0.06, delay: 0.08, type: 'triangle', gain: 0.12 },
     { freq: 700, endFreq: 940, duration: 0.08, delay: 0.16, type: 'triangle', gain: 0.11 },
   ],
+  // --- Stage 6: derived cries for all remaining wired species (pitch/tempo/register varied) ---
+  soot: [
+    { freq: 856, duration: 0.06, delay: 0.0, type: 'sine', gain: 0.117 },
+    { freq: 1028, duration: 0.076, delay: 0.076, type: 'sine', gain: 0.117 },
+  ],
+  'timber-cub': [
+    { freq: 347, duration: 0.081, delay: 0.0, type: 'triangle', gain: 0.137 },
+    { freq: 417, duration: 0.103, delay: 0.103, type: 'triangle', gain: 0.137 },
+  ],
+  'woods-ape': [
+    { freq: 260, duration: 0.088, delay: 0.0, type: 'sawtooth', gain: 0.085 },
+    { freq: 313, duration: 0.112, delay: 0.112, type: 'sawtooth', gain: 0.085 },
+  ],
+  sasquatch: [
+    { freq: 186, duration: 0.102, delay: 0.0, type: 'triangle', gain: 0.149 },
+    { freq: 224, duration: 0.131, delay: 0.131, type: 'triangle', gain: 0.149 },
+    { freq: 140, endFreq: 95, duration: 0.18, delay: 0.28, type: 'triangle', gain: 0.15 },
+  ],
+  'elder-raven': [
+    { freq: 357, endFreq: 220, duration: 0.195, delay: 0.0, type: 'sawtooth', gain: 0.074 },
+    { freq: 342, endFreq: 205, duration: 0.183, delay: 0.244, type: 'sawtooth', gain: 0.074 },
+  ],
+  owlet: [
+    { freq: 696, endFreq: 429, duration: 0.138, delay: 0.0, type: 'sine', gain: 0.102 },
+    { freq: 666, endFreq: 400, duration: 0.129, delay: 0.172, type: 'sine', gain: 0.102 },
+  ],
+  strix: [
+    { freq: 536, endFreq: 331, duration: 0.189, delay: 0.0, type: 'triangle', gain: 0.095 },
+    { freq: 513, endFreq: 308, duration: 0.177, delay: 0.236, type: 'triangle', gain: 0.095 },
+  ],
+  eaglet: [
+    { freq: 733, endFreq: 452, duration: 0.128, delay: 0.0, type: 'sawtooth', gain: 0.067 },
+    { freq: 702, endFreq: 421, duration: 0.12, delay: 0.16, type: 'sawtooth', gain: 0.067 },
+  ],
+  griffin: [
+    { freq: 508, endFreq: 313, duration: 0.179, delay: 0.0, type: 'sawtooth', gain: 0.074 },
+    { freq: 486, endFreq: 292, duration: 0.168, delay: 0.224, type: 'sawtooth', gain: 0.074 },
+    { freq: 290, endFreq: 185, duration: 0.18, delay: 0.4, type: 'triangle', gain: 0.13 },
+  ],
+  manticore: [
+    { freq: 338, endFreq: 209, duration: 0.173, delay: 0.0, type: 'sawtooth', gain: 0.074 },
+    { freq: 324, endFreq: 194, duration: 0.162, delay: 0.216, type: 'sawtooth', gain: 0.074 },
+    { freq: 1080, endFreq: 620, duration: 0.07, delay: 0.38, type: 'square', gain: 0.06 },
+  ],
+  'briar-sapling': [
+    { freq: 651, endFreq: 873, duration: 0.137, delay: 0.0, type: 'triangle', gain: 0.12 },
+    { freq: 733, endFreq: 977, duration: 0.137, delay: 0.16, type: 'triangle', gain: 0.1 },
+  ],
+  leshy: [
+    { freq: 405, endFreq: 543, duration: 0.17, delay: 0.0, type: 'triangle', gain: 0.138 },
+    { freq: 455, endFreq: 607, duration: 0.17, delay: 0.199, type: 'triangle', gain: 0.115 },
+  ],
+  'mandrake-sprout': [
+    { freq: 1074, endFreq: 1440, duration: 0.103, delay: 0.0, type: 'sine', gain: 0.114 },
+    { freq: 1208, endFreq: 1610, duration: 0.103, delay: 0.12, type: 'sine', gain: 0.095 },
+  ],
+  mandrake: [
+    { freq: 933, endFreq: 1251, duration: 0.142, delay: 0.0, type: 'sawtooth', gain: 0.074 },
+    { freq: 1049, endFreq: 1399, duration: 0.142, delay: 0.165, type: 'sawtooth', gain: 0.062 },
+    { freq: 1480, endFreq: 1120, duration: 0.14, delay: 0.3, type: 'sawtooth', gain: 0.06 },
+  ],
+  coalback: [
+    { freq: 160, endFreq: 72, duration: 0.162, delay: 0.0, type: 'sawtooth', gain: 0.066 },
+    { freq: 950, duration: 0.046, delay: 0.174, type: 'sine', gain: 0.099 },
+  ],
+  'great-salamander': [
+    { freq: 118, endFreq: 53, duration: 0.19, delay: 0.0, type: 'sawtooth', gain: 0.072 },
+    { freq: 700, duration: 0.054, delay: 0.204, type: 'sine', gain: 0.108 },
+    { freq: 940, endFreq: 1380, duration: 0.08, delay: 0.26, type: 'sine', gain: 0.1 },
+  ],
+  whelp: [
+    { freq: 277, endFreq: 125, duration: 0.118, delay: 0.0, type: 'triangle', gain: 0.078 },
+    { freq: 1650, duration: 0.034, delay: 0.126, type: 'triangle', gain: 0.117 },
+  ],
+  'two-headed-hound': [
+    { freq: 202, endFreq: 91, duration: 0.132, delay: 0.0, type: 'sawtooth', gain: 0.066 },
+    { freq: 1200, duration: 0.038, delay: 0.141, type: 'sine', gain: 0.099 },
+    { freq: 250, endFreq: 125, duration: 0.12, delay: 0.19, type: 'sawtooth', gain: 0.065 },
+  ],
+  cerberus: [
+    { freq: 155, endFreq: 70, duration: 0.154, delay: 0.0, type: 'sawtooth', gain: 0.069 },
+    { freq: 925, duration: 0.044, delay: 0.165, type: 'sine', gain: 0.103 },
+    { freq: 190, endFreq: 95, duration: 0.13, delay: 0.2, type: 'sawtooth', gain: 0.07 },
+    { freq: 225, endFreq: 110, duration: 0.14, delay: 0.34, type: 'sawtooth', gain: 0.07 },
+  ],
+  hellhound: [
+    { freq: 139, endFreq: 63, duration: 0.179, delay: 0.0, type: 'sawtooth', gain: 0.069 },
+    { freq: 825, duration: 0.051, delay: 0.192, type: 'sine', gain: 0.103 },
+  ],
+  'wolf-pup': [
+    { freq: 302, endFreq: 137, duration: 0.129, delay: 0.0, type: 'triangle', gain: 0.081 },
+    { freq: 1800, duration: 0.037, delay: 0.138, type: 'triangle', gain: 0.121 },
+  ],
+  wolf: [
+    { freq: 227, endFreq: 103, duration: 0.171, delay: 0.0, type: 'triangle', gain: 0.081 },
+    { freq: 1350, duration: 0.049, delay: 0.183, type: 'triangle', gain: 0.121 },
+    { freq: 420, endFreq: 610, duration: 0.18, delay: 0.22, type: 'sine', gain: 0.11 },
+  ],
+  marchosias: [
+    { freq: 185, endFreq: 84, duration: 0.182, delay: 0.0, type: 'triangle', gain: 0.081 },
+    { freq: 1100, duration: 0.052, delay: 0.195, type: 'triangle', gain: 0.121 },
+    { freq: 520, endFreq: 780, duration: 0.16, delay: 0.24, type: 'sine', gain: 0.12 },
+    { freq: 1120, duration: 0.05, delay: 0.41, type: 'sine', gain: 0.09 },
+  ],
+  chimera: [
+    { freq: 172, endFreq: 78, duration: 0.148, delay: 0.0, type: 'sawtooth', gain: 0.066 },
+    { freq: 1025, duration: 0.042, delay: 0.159, type: 'sine', gain: 0.099 },
+    { freq: 560, duration: 0.07, delay: 0.21, type: 'triangle', gain: 0.1 },
+    { freq: 1180, endFreq: 820, duration: 0.09, delay: 0.29, type: 'sawtooth', gain: 0.06 },
+  ],
+  merehorse: [
+    { freq: 486, endFreq: 707, duration: 0.149, delay: 0.0, type: 'sine', gain: 0.126 },
+    { freq: 707, endFreq: 524, duration: 0.184, delay: 0.161, type: 'sine', gain: 0.126 },
+  ],
+  kelpie: [
+    { freq: 358, endFreq: 521, duration: 0.174, delay: 0.0, type: 'sine', gain: 0.132 },
+    { freq: 521, endFreq: 386, duration: 0.214, delay: 0.188, type: 'sine', gain: 0.132 },
+  ],
+  driblet: [
+    { freq: 909, endFreq: 1321, duration: 0.099, delay: 0.0, type: 'sine', gain: 0.114 },
+    { freq: 1321, endFreq: 980, duration: 0.122, delay: 0.106, type: 'sine', gain: 0.114 },
+  ],
+  kraken: [
+    { freq: 269, endFreq: 391, duration: 0.198, delay: 0.0, type: 'triangle', gain: 0.144 },
+    { freq: 391, endFreq: 290, duration: 0.243, delay: 0.213, type: 'triangle', gain: 0.144 },
+  ],
+  goldfish: [
+    { freq: 986, endFreq: 1432, duration: 0.104, delay: 0.0, type: 'sine', gain: 0.108 },
+    { freq: 1432, endFreq: 1063, duration: 0.128, delay: 0.112, type: 'sine', gain: 0.108 },
+  ],
+  fatfish: [
+    { freq: 589, endFreq: 856, duration: 0.138, delay: 0.0, type: 'sine', gain: 0.126 },
+    { freq: 856, endFreq: 635, duration: 0.17, delay: 0.148, type: 'sine', gain: 0.126 },
+  ],
+  'the-golden-fish': [
+    { freq: 461, endFreq: 670, duration: 0.161, delay: 0.0, type: 'sine', gain: 0.126 },
+    { freq: 670, endFreq: 497, duration: 0.198, delay: 0.174, type: 'sine', gain: 0.126 },
+    { freq: 1320, duration: 0.14, delay: 0.35, type: 'sine', gain: 0.09 },
+  ],
+  'sleek-pup': [
+    { freq: 794, endFreq: 1153, duration: 0.112, delay: 0.0, type: 'triangle', gain: 0.12 },
+    { freq: 1153, endFreq: 856, duration: 0.138, delay: 0.12, type: 'triangle', gain: 0.12 },
+  ],
+  selkie: [
+    { freq: 627, endFreq: 911, duration: 0.164, delay: 0.0, type: 'sine', gain: 0.12 },
+    { freq: 911, endFreq: 676, duration: 0.202, delay: 0.176, type: 'sine', gain: 0.12 },
+  ],
+  'fen-serpent': [
+    { freq: 538, endFreq: 781, duration: 0.135, delay: 0.0, type: 'triangle', gain: 0.12 },
+    { freq: 781, endFreq: 580, duration: 0.166, delay: 0.146, type: 'triangle', gain: 0.12 },
+  ],
+  hydra: [
+    { freq: 410, endFreq: 595, duration: 0.153, delay: 0.0, type: 'triangle', gain: 0.126 },
+    { freq: 595, endFreq: 442, duration: 0.189, delay: 0.165, type: 'triangle', gain: 0.126 },
+    { freq: 720, endFreq: 460, duration: 0.12, delay: 0.33, type: 'sawtooth', gain: 0.06 },
+  ],
+  nuckelavee: [
+    { freq: 435, endFreq: 632, duration: 0.159, delay: 0.0, type: 'sawtooth', gain: 0.074 },
+    { freq: 632, endFreq: 469, duration: 0.195, delay: 0.171, type: 'sawtooth', gain: 0.074 },
+  ],
+  leviathan: [
+    { freq: 218, endFreq: 316, duration: 0.218, delay: 0.0, type: 'triangle', gain: 0.15 },
+    { freq: 316, endFreq: 235, duration: 0.269, delay: 0.235, type: 'triangle', gain: 0.15 },
+    { freq: 130, endFreq: 85, duration: 0.28, delay: 0.45, type: 'sine', gain: 0.15 },
+  ],
+  'plague-rat': [
+    { freq: 975, endFreq: 1287, duration: 0.067, delay: 0.0, type: 'triangle', gain: 0.116 },
+    { freq: 1053, endFreq: 1326, duration: 0.078, delay: 0.09, type: 'triangle', gain: 0.116 },
+  ],
+  'the-rat-king': [
+    { freq: 800, endFreq: 1056, duration: 0.072, delay: 0.0, type: 'triangle', gain: 0.116 },
+    { freq: 864, endFreq: 1088, duration: 0.084, delay: 0.096, type: 'triangle', gain: 0.116 },
+    { freq: 1040, endFreq: 1320, duration: 0.09, delay: 0.17, type: 'sine', gain: 0.1 },
+  ],
+  'moth-grub': [
+    { freq: 1475, endFreq: 1947, duration: 0.054, delay: 0.0, type: 'sine', gain: 0.093 },
+    { freq: 1593, endFreq: 2006, duration: 0.063, delay: 0.072, type: 'sine', gain: 0.093 },
+  ],
+  'pale-cocoon': [
+    { freq: 850, endFreq: 1122, duration: 0.081, delay: 0.0, type: 'sine', gain: 0.093 },
+    { freq: 918, endFreq: 1156, duration: 0.095, delay: 0.108, type: 'sine', gain: 0.093 },
+  ],
+  mothman: [
+    { freq: 650, endFreq: 858, duration: 0.084, delay: 0.0, type: 'triangle', gain: 0.11 },
+    { freq: 702, endFreq: 884, duration: 0.098, delay: 0.112, type: 'triangle', gain: 0.11 },
+    { freq: 510, endFreq: 760, duration: 0.14, delay: 0.21, type: 'sine', gain: 0.09 },
+  ],
+  spinnet: [
+    { freq: 1650, endFreq: 2178, duration: 0.043, delay: 0.0, type: 'sine', gain: 0.093 },
+    { freq: 1782, endFreq: 2244, duration: 0.05, delay: 0.058, type: 'sine', gain: 0.093 },
+    { freq: 1780, endFreq: 2150, duration: 0.04, delay: 0.12, type: 'sine', gain: 0.08 },
+  ],
+  'the-widow': [
+    { freq: 1175, endFreq: 1551, duration: 0.048, delay: 0.0, type: 'square', gain: 0.061 },
+    { freq: 1269, endFreq: 1598, duration: 0.056, delay: 0.064, type: 'square', gain: 0.061 },
+    { freq: 1120, endFreq: 860, duration: 0.06, delay: 0.13, type: 'square', gain: 0.055 },
+  ],
+  'grass-snake': [
+    { freq: 1350, endFreq: 1782, duration: 0.053, delay: 0.0, type: 'sawtooth', gain: 0.061 },
+    { freq: 1458, endFreq: 1836, duration: 0.062, delay: 0.07, type: 'sawtooth', gain: 0.061 },
+  ],
+  'hoop-snake': [
+    { freq: 1075, endFreq: 1419, duration: 0.046, delay: 0.0, type: 'sawtooth', gain: 0.066 },
+    { freq: 1161, endFreq: 1462, duration: 0.053, delay: 0.061, type: 'sawtooth', gain: 0.066 },
+    { freq: 980, endFreq: 1340, duration: 0.06, delay: 0.12, type: 'sawtooth', gain: 0.06 },
+  ],
+  crownlet: [
+    { freq: 1550, endFreq: 2046, duration: 0.049, delay: 0.0, type: 'triangle', gain: 0.104 },
+    { freq: 1674, endFreq: 2108, duration: 0.057, delay: 0.066, type: 'triangle', gain: 0.104 },
+  ],
+  basilisk: [
+    { freq: 725, endFreq: 957, duration: 0.077, delay: 0.0, type: 'sawtooth', gain: 0.072 },
+    { freq: 783, endFreq: 986, duration: 0.09, delay: 0.102, type: 'sawtooth', gain: 0.072 },
+    { freq: 660, endFreq: 980, duration: 0.14, delay: 0.19, type: 'square', gain: 0.06 },
+  ],
+  hobgoblin: [
+    { freq: 244, endFreq: 185, duration: 0.083, delay: 0.0, type: 'square', gain: 0.077 },
+    { freq: 266, endFreq: 200, duration: 0.083, delay: 0.106, type: 'square', gain: 0.077 },
+    { freq: 289, endFreq: 215, duration: 0.106, delay: 0.212, type: 'square', gain: 0.077 },
+  ],
+  latchling: [
+    { freq: 264, endFreq: 201, duration: 0.074, delay: 0.0, type: 'square', gain: 0.076 },
+    { freq: 299, endFreq: 230, duration: 0.082, delay: 0.09, type: 'square', gain: 0.076 },
+  ],
+  mimic: [
+    { freq: 196, endFreq: 149, duration: 0.086, delay: 0.0, type: 'square', gain: 0.084 },
+    { freq: 221, endFreq: 170, duration: 0.096, delay: 0.106, type: 'square', gain: 0.084 },
+    { freq: 290, endFreq: 145, duration: 0.09, delay: 0.2, type: 'square', gain: 0.08 },
+  ],
+  'the-hoard': [
+    { freq: 127, endFreq: 96, duration: 0.119, delay: 0.0, type: 'square', gain: 0.092 },
+    { freq: 143, endFreq: 110, duration: 0.132, delay: 0.145, type: 'square', gain: 0.092 },
+    { freq: 115, endFreq: 65, duration: 0.18, delay: 0.27, type: 'triangle', gain: 0.15 },
+  ],
+  knocker: [
+    { freq: 313, endFreq: 238, duration: 0.07, delay: 0.0, type: 'triangle', gain: 0.104 },
+    { freq: 354, endFreq: 272, duration: 0.078, delay: 0.086, type: 'triangle', gain: 0.104 },
+  ],
+  kobold: [
+    { freq: 212, endFreq: 161, duration: 0.095, delay: 0.0, type: 'sawtooth', gain: 0.068 },
+    { freq: 239, endFreq: 184, duration: 0.105, delay: 0.116, type: 'sawtooth', gain: 0.068 },
+  ],
+  redcap: [
+    { freq: 370, endFreq: 280, duration: 0.06, delay: 0.0, type: 'square', gain: 0.07 },
+    { freq: 403, endFreq: 302, duration: 0.06, delay: 0.077, type: 'square', gain: 0.07 },
+    { freq: 437, endFreq: 325, duration: 0.077, delay: 0.155, type: 'square', gain: 0.07 },
+  ],
+  ogre: [
+    { freq: 101, endFreq: 77, duration: 0.139, delay: 0.0, type: 'triangle', gain: 0.152 },
+    { freq: 114, endFreq: 88, duration: 0.155, delay: 0.171, type: 'triangle', gain: 0.152 },
+  ],
+  cockatrice: [
+    { freq: 426, endFreq: 722, duration: 0.139, delay: 0.0, type: 'sawtooth', gain: 0.067 },
+    { freq: 574, endFreq: 525, duration: 0.058, delay: 0.174, type: 'sawtooth', gain: 0.067 },
+    { freq: 623, endFreq: 812, duration: 0.151, delay: 0.267, type: 'sawtooth', gain: 0.067 },
+  ],
+  nail: [
+    { freq: 759, endFreq: 1285, duration: 0.082, delay: 0.0, type: 'triangle', gain: 0.098 },
+    { freq: 1022, endFreq: 934, duration: 0.034, delay: 0.102, type: 'triangle', gain: 0.098 },
+    { freq: 1110, endFreq: 1445, duration: 0.088, delay: 0.156, type: 'triangle', gain: 0.098 },
+  ],
+  warbrand: [
+    { freq: 551, endFreq: 933, duration: 0.113, delay: 0.0, type: 'triangle', gain: 0.105 },
+    { freq: 742, endFreq: 678, duration: 0.047, delay: 0.141, type: 'triangle', gain: 0.105 },
+    { freq: 806, endFreq: 1049, duration: 0.122, delay: 0.216, type: 'triangle', gain: 0.105 },
+  ],
+  'the-kings-answer': [
+    { freq: 406, endFreq: 686, duration: 0.142, delay: 0.0, type: 'triangle', gain: 0.116 },
+    { freq: 546, endFreq: 499, duration: 0.059, delay: 0.177, type: 'triangle', gain: 0.116 },
+    { freq: 593, endFreq: 772, duration: 0.153, delay: 0.271, type: 'triangle', gain: 0.116 },
+  ],
+  scapegoat: [
+    { freq: 476, duration: 0.063, delay: 0.0, type: 'triangle', gain: 0.126 },
+    { freq: 520, duration: 0.063, delay: 0.063, type: 'triangle', gain: 0.126 },
+    { freq: 476, duration: 0.063, delay: 0.126, type: 'triangle', gain: 0.126 },
+    { freq: 520, duration: 0.101, delay: 0.189, type: 'triangle', gain: 0.126 },
+  ],
+  'fox-cub': [
+    { freq: 882, duration: 0.042, delay: 0.0, type: 'sine', gain: 0.114 },
+    { freq: 964, duration: 0.042, delay: 0.042, type: 'sine', gain: 0.114 },
+    { freq: 882, duration: 0.042, delay: 0.084, type: 'sine', gain: 0.114 },
+    { freq: 964, duration: 0.067, delay: 0.126, type: 'sine', gain: 0.114 },
+  ],
+  'three-tail-fox': [
+    { freq: 728, duration: 0.048, delay: 0.0, type: 'sine', gain: 0.12 },
+    { freq: 796, duration: 0.048, delay: 0.048, type: 'sine', gain: 0.12 },
+    { freq: 728, duration: 0.048, delay: 0.096, type: 'sine', gain: 0.12 },
+    { freq: 796, duration: 0.077, delay: 0.144, type: 'sine', gain: 0.12 },
+  ],
+  'nine-tailed-kitsune': [
+    { freq: 616, duration: 0.057, delay: 0.0, type: 'sine', gain: 0.126 },
+    { freq: 673, duration: 0.057, delay: 0.057, type: 'sine', gain: 0.126 },
+    { freq: 616, duration: 0.057, delay: 0.115, type: 'sine', gain: 0.126 },
+    { freq: 673, duration: 0.092, delay: 0.172, type: 'sine', gain: 0.126 },
+    { freq: 1046, duration: 0.14, delay: 0.26, type: 'sine', gain: 0.11 },
+  ],
+  'cait-sith': [
+    { freq: 826, duration: 0.053, delay: 0.0, type: 'sine', gain: 0.114 },
+    { freq: 903, duration: 0.053, delay: 0.053, type: 'sine', gain: 0.114 },
+    { freq: 826, duration: 0.053, delay: 0.105, type: 'sine', gain: 0.114 },
+    { freq: 903, duration: 0.084, delay: 0.158, type: 'sine', gain: 0.114 },
+  ],
+  sphinx: [
+    { freq: 518, duration: 0.066, delay: 0.0, type: 'sine', gain: 0.126 },
+    { freq: 566, duration: 0.066, delay: 0.066, type: 'sine', gain: 0.126 },
+    { freq: 518, duration: 0.066, delay: 0.132, type: 'sine', gain: 0.126 },
+    { freq: 566, duration: 0.106, delay: 0.198, type: 'sine', gain: 0.126 },
+  ],
+  leatherwing: [
+    { freq: 1221, endFreq: 924, duration: 0.059, delay: 0.0, type: 'sine', gain: 0.1 },
+    { freq: 1221, endFreq: 924, duration: 0.059, delay: 0.106, type: 'sine', gain: 0.075 },
+    { freq: 1221, endFreq: 924, duration: 0.059, delay: 0.212, type: 'sine', gain: 0.05 },
+  ],
+  wispling: [
+    { freq: 1554, endFreq: 1176, duration: 0.065, delay: 0.0, type: 'sine', gain: 0.092 },
+    { freq: 1554, endFreq: 1176, duration: 0.065, delay: 0.117, type: 'sine', gain: 0.069 },
+    { freq: 1554, endFreq: 1176, duration: 0.065, delay: 0.234, type: 'sine', gain: 0.046 },
+  ],
+  'will-o-the-wisp': [
+    { freq: 1776, endFreq: 1344, duration: 0.051, delay: 0.0, type: 'triangle', gain: 0.1 },
+    { freq: 1776, endFreq: 1344, duration: 0.051, delay: 0.092, type: 'triangle', gain: 0.075 },
+    { freq: 1776, endFreq: 1344, duration: 0.051, delay: 0.184, type: 'triangle', gain: 0.05 },
+  ],
+  banshee: [
+    { freq: 1406, endFreq: 1064, duration: 0.088, delay: 0.0, type: 'sine', gain: 0.108 },
+    { freq: 1406, endFreq: 1064, duration: 0.088, delay: 0.158, type: 'sine', gain: 0.081 },
+    { freq: 1406, endFreq: 1064, duration: 0.088, delay: 0.315, type: 'sine', gain: 0.054 },
+    { freq: 1180, endFreq: 760, duration: 0.26, delay: 0.35, type: 'sine', gain: 0.1 },
+  ],
+  'snow-child': [
+    { freq: 1998, endFreq: 1512, duration: 0.061, delay: 0.0, type: 'sine', gain: 0.08 },
+    { freq: 1998, endFreq: 1512, duration: 0.061, delay: 0.11, type: 'sine', gain: 0.06 },
+    { freq: 1998, endFreq: 1512, duration: 0.061, delay: 0.22, type: 'sine', gain: 0.04 },
+  ],
+  'yuki-onna': [
+    { freq: 1628, endFreq: 1232, duration: 0.078, delay: 0.0, type: 'sine', gain: 0.092 },
+    { freq: 1628, endFreq: 1232, duration: 0.078, delay: 0.139, type: 'sine', gain: 0.069 },
+    { freq: 1628, endFreq: 1232, duration: 0.078, delay: 0.279, type: 'sine', gain: 0.046 },
+  ],
+  'jack-frost': [
+    { freq: 2146, endFreq: 1624, duration: 0.041, delay: 0.0, type: 'triangle', gain: 0.092 },
+    { freq: 2146, endFreq: 1624, duration: 0.041, delay: 0.074, type: 'triangle', gain: 0.069 },
+    { freq: 2146, endFreq: 1624, duration: 0.041, delay: 0.148, type: 'triangle', gain: 0.046 },
+  ],
+  flutterbook: [
+    { freq: 1332, endFreq: 1008, duration: 0.046, delay: 0.0, type: 'triangle', gain: 0.1 },
+    { freq: 1332, endFreq: 1008, duration: 0.046, delay: 0.083, type: 'triangle', gain: 0.075 },
+    { freq: 1332, endFreq: 1008, duration: 0.046, delay: 0.166, type: 'triangle', gain: 0.05 },
+  ],
+  grimoire: [
+    { freq: 888, endFreq: 672, duration: 0.063, delay: 0.0, type: 'triangle', gain: 0.108 },
+    { freq: 888, endFreq: 672, duration: 0.063, delay: 0.113, type: 'triangle', gain: 0.081 },
+    { freq: 888, endFreq: 672, duration: 0.063, delay: 0.227, type: 'triangle', gain: 0.054 },
+  ],
+  'the-book-of-names': [
+    { freq: 666, endFreq: 504, duration: 0.074, delay: 0.0, type: 'sine', gain: 0.116 },
+    { freq: 666, endFreq: 504, duration: 0.074, delay: 0.133, type: 'sine', gain: 0.087 },
+    { freq: 666, endFreq: 504, duration: 0.074, delay: 0.266, type: 'sine', gain: 0.058 },
+    { freq: 440, endFreq: 330, duration: 0.22, delay: 0.34, type: 'sine', gain: 0.11 },
+  ],
+  razorback: [
+    { freq: 129, endFreq: 86, duration: 0.097, delay: 0.0, type: 'sawtooth', gain: 0.083 },
+    { freq: 136, endFreq: 90, duration: 0.119, delay: 0.13, type: 'sawtooth', gain: 0.083 },
+  ],
+  'bull-calf': [
+    { freq: 195, endFreq: 130, duration: 0.083, delay: 0.0, type: 'triangle', gain: 0.142 },
+    { freq: 206, endFreq: 136, duration: 0.101, delay: 0.11, type: 'triangle', gain: 0.142 },
+  ],
+  minotaur: [
+    { freq: 102, endFreq: 68, duration: 0.122, delay: 0.0, type: 'sawtooth', gain: 0.09 },
+    { freq: 108, endFreq: 71, duration: 0.15, delay: 0.163, type: 'sawtooth', gain: 0.09 },
+  ],
+  behemoth: [
+    { freq: 76, endFreq: 51, duration: 0.148, delay: 0.0, type: 'triangle', gain: 0.165 },
+    { freq: 80, endFreq: 53, duration: 0.181, delay: 0.198, type: 'triangle', gain: 0.165 },
+    { freq: 68, endFreq: 48, duration: 0.26, delay: 0.36, type: 'sine', gain: 0.16 },
+  ],
+  'stone-golem': [
+    { freq: 99, endFreq: 48, duration: 0.221, delay: 0.0, type: 'sine', gain: 0.168 },
+    { freq: 65, duration: 0.138, delay: 0.235, type: 'triangle', gain: 0.126 },
+  ],
+  clank: [
+    { freq: 244, endFreq: 118, duration: 0.118, delay: 0.0, type: 'square', gain: 0.072 },
+    { freq: 160, duration: 0.074, delay: 0.126, type: 'square', gain: 0.054 },
+  ],
+  'suit-of-armor': [
+    { freq: 177, endFreq: 85, duration: 0.154, delay: 0.0, type: 'triangle', gain: 0.136 },
+    { freq: 116, duration: 0.096, delay: 0.163, type: 'triangle', gain: 0.102 },
+  ],
+  'the-kingsguard': [
+    { freq: 125, endFreq: 60, duration: 0.198, delay: 0.0, type: 'triangle', gain: 0.152 },
+    { freq: 82, duration: 0.124, delay: 0.211, type: 'triangle', gain: 0.114 },
+    { freq: 310, duration: 0.16, delay: 0.34, type: 'sine', gain: 0.11 },
+  ],
+  gravegnaw: [
+    { freq: 206, endFreq: 99, duration: 0.131, delay: 0.0, type: 'triangle', gain: 0.136 },
+    { freq: 135, duration: 0.082, delay: 0.139, type: 'triangle', gain: 0.102 },
+  ],
+  ghoul: [
+    { freq: 154, endFreq: 74, duration: 0.173, delay: 0.0, type: 'sawtooth', gain: 0.08 },
+    { freq: 101, duration: 0.108, delay: 0.184, type: 'sawtooth', gain: 0.06 },
+  ],
+  'elder-ghoul': [
+    { freq: 110, endFreq: 53, duration: 0.227, delay: 0.0, type: 'sine', gain: 0.152 },
+    { freq: 72, duration: 0.142, delay: 0.241, type: 'sine', gain: 0.114 },
+    { freq: 210, endFreq: 130, duration: 0.22, delay: 0.38, type: 'sine', gain: 0.11 },
+  ],
+  troll: [
+    { freq: 92, endFreq: 61, duration: 0.317, delay: 0.0, type: 'triangle', gain: 0.168 },
+    { freq: 140, endFreq: 90, duration: 0.12, delay: 0.33, type: 'square', gain: 0.06 },
+  ],
+  yeti: [
+    { freq: 145, endFreq: 95, duration: 0.302, delay: 0.0, type: 'triangle', gain: 0.16 },
+    { freq: 240, endFreq: 145, duration: 0.18, delay: 0.28, type: 'triangle', gain: 0.13 },
+  ],
+  wendigo: [
+    { freq: 192, endFreq: 126, duration: 0.336, delay: 0.0, type: 'sawtooth', gain: 0.08 },
+    { freq: 420, endFreq: 190, duration: 0.22, delay: 0.32, type: 'sine', gain: 0.11 },
+  ],
+  revenant: [
+    { freq: 115, endFreq: 75, duration: 0.324, delay: 0.0, type: 'sine', gain: 0.16 },
+  ],
+  'fledgling-vampire': [
+    { freq: 1086, endFreq: 566, duration: 0.218, delay: 0.0, type: 'sawtooth', gain: 0.067 },
+    { freq: 826, endFreq: 496, duration: 0.118, delay: 0.227, type: 'sawtooth', gain: 0.057 },
+  ],
+  vampire: [
+    { freq: 754, endFreq: 394, duration: 0.281, delay: 0.0, type: 'sawtooth', gain: 0.074 },
+    { freq: 574, endFreq: 344, duration: 0.151, delay: 0.292, type: 'sawtooth', gain: 0.063 },
+  ],
+  'master-vampire': [
+    { freq: 589, endFreq: 307, duration: 0.328, delay: 0.0, type: 'sawtooth', gain: 0.077 },
+    { freq: 448, endFreq: 269, duration: 0.176, delay: 0.34, type: 'sawtooth', gain: 0.066 },
+    { freq: 340, endFreq: 170, duration: 0.18, delay: 0.5, type: 'sawtooth', gain: 0.065 },
+  ],
+  bonepicker: [
+    { freq: 1233, endFreq: 643, duration: 0.198, delay: 0.0, type: 'triangle', gain: 0.102 },
+    { freq: 938, endFreq: 563, duration: 0.106, delay: 0.205, type: 'triangle', gain: 0.087 },
+  ],
+  necromancer: [
+    { freq: 810, endFreq: 422, duration: 0.307, delay: 0.0, type: 'triangle', gain: 0.102 },
+    { freq: 616, endFreq: 370, duration: 0.165, delay: 0.319, type: 'triangle', gain: 0.087 },
+  ],
+  lich: [
+    { freq: 626, endFreq: 326, duration: 0.359, delay: 0.0, type: 'sawtooth', gain: 0.074 },
+    { freq: 476, endFreq: 286, duration: 0.193, delay: 0.373, type: 'sawtooth', gain: 0.063 },
+    { freq: 540, endFreq: 810, duration: 0.18, delay: 0.52, type: 'sine', gain: 0.1 },
+  ],
+  wyrmling: [
+    { freq: 1178, endFreq: 614, duration: 0.213, delay: 0.0, type: 'sawtooth', gain: 0.07 },
+    { freq: 896, endFreq: 538, duration: 0.115, delay: 0.221, type: 'sawtooth', gain: 0.06 },
+  ],
+  drake: [
+    { freq: 791, endFreq: 413, duration: 0.276, delay: 0.0, type: 'sawtooth', gain: 0.077 },
+    { freq: 602, endFreq: 361, duration: 0.148, delay: 0.286, type: 'sawtooth', gain: 0.066 },
+  ],
+  dragon: [
+    { freq: 497, endFreq: 259, duration: 0.354, delay: 0.0, type: 'sawtooth', gain: 0.084 },
+    { freq: 378, endFreq: 227, duration: 0.19, delay: 0.367, type: 'sawtooth', gain: 0.072 },
+    { freq: 195, endFreq: 105, duration: 0.26, delay: 0.52, type: 'triangle', gain: 0.15 },
+  ],
+  winglet: [
+    { freq: 1306, endFreq: 682, duration: 0.192, delay: 0.0, type: 'sawtooth', gain: 0.067 },
+    { freq: 994, endFreq: 596, duration: 0.104, delay: 0.2, type: 'sawtooth', gain: 0.057 },
+  ],
+  wyvern: [
+    { freq: 902, endFreq: 470, duration: 0.255, delay: 0.0, type: 'sawtooth', gain: 0.074 },
+    { freq: 686, endFreq: 412, duration: 0.137, delay: 0.265, type: 'sawtooth', gain: 0.063 },
+  ],
+  lindworm: [
+    { freq: 570, endFreq: 298, duration: 0.333, delay: 0.0, type: 'triangle', gain: 0.119 },
+    { freq: 434, endFreq: 260, duration: 0.179, delay: 0.346, type: 'triangle', gain: 0.102 },
+  ],
+  'the-bound-one': [
+    { freq: 72, endFreq: 48, duration: 0.408, delay: 0.0, type: 'sine', gain: 0.168 },
+    { freq: 146, endFreq: 73, duration: 0.38, delay: 0.18, type: 'triangle', gain: 0.14 },
+    { freq: 220, endFreq: 110, duration: 0.34, delay: 0.4, type: 'sine', gain: 0.1 },
+  ],
 };
 
 // Move name -> combat recording (audio/combat/<file>.mp3), Nick's mapping,
@@ -13414,6 +19972,36 @@ const MOVE_SOUNDS = {
   'Miasma Cloud': { file: 'swipe', gain: 0.35, status: true },
   'Hearth Lullaby': { file: 'swipe', gain: 0.35, status: true },
   'Cracked Crow': { file: 'swipe', gain: 0.35, status: true },
+  // --- Stage 6: Z2-Z12 & signature move combat recordings ---
+  'Chitin Nip': { file: 'sword-slash' },
+  'Barb Swarm': { file: 'shuriken-throw' },
+  'Locust Scourge': { file: 'sword-slash', gain: 1 },
+  'Web Snare': { file: 'swipe', gain: 0.35, status: true },
+  'Glamour Spark': { file: 'ghost-wail', gain: 0.55 },
+  'Hex Pulse': { file: 'ghost-wail', gain: 0.75 },
+  'Mind Rend': { file: 'ghost-wail', gain: 1 },
+  'Witch Trance': { file: 'ghost-wail', gain: 0.55, status: true },
+  'Knuckle Blow': { file: 'punch' },
+  'Iron Grapple': { file: 'heavy-punch' },
+  'Timber Breaker': { file: 'heavy-punch', gain: 1 },
+  'War Stance': { file: 'wolf-howl', gain: 0.8, status: true },
+  'Marsh Spark': { file: 'fire-spell', gain: 0.65 },
+  'Fen Bolt': { file: 'fire-spell', gain: 0.85 },
+  'Storm Brand': { file: 'fire-spell', gain: 1 },
+  'Static Glare': { file: 'sword-whoosh', gain: 0.6, status: true },
+  'Frost Shard': { file: 'shuriken-throw', gain: 0.75 },
+  'Hoarfrost Gale': { file: 'dash-whoosh', gain: 0.9 },
+  'Winter Wrath': { file: 'dash-whoosh', gain: 1 },
+  'Black Rime': { file: 'ghost-wail', gain: 0.6, status: true },
+  'Sleet Veil': { file: 'shield-block', gain: 0.75, status: true },
+  'Drake Breath': { file: 'fire-spell', gain: 0.8 },
+  'Wyrm Flame': { file: 'fire-spell', gain: 0.95 },
+  'Ancient Fire': { file: 'fire-spell', gain: 1 },
+  'Wyrm Glare': { file: 'wolf-howl', gain: 0.85, status: true },
+  'Ink Sneeze': { file: 'water-splash', gain: 0.6, status: true },
+  'Bowl Flop': { file: 'water-splash', gain: 0.5, status: true },
+  'Belly Slam': { file: 'heavy-punch', gain: 1 },
+  'Lid Snap': { file: 'rock-hit', gain: 0.85 },
 };
 
 class SoundEngine {
@@ -15487,6 +22075,681 @@ const SPRITES = {
     <circle cx="53" cy="20" r="1.3" fill="#d9e38a"/>
     <path d="M45 27 L53 27" stroke="#d6c4b8" stroke-width="1.8" stroke-linecap="round"/>
     <path d="M16 88 Q 34 84 52 88 Q 68 91 84 87" fill="none" stroke="#5a808c" stroke-width="2.6" stroke-linecap="round" opacity="0.8"/>`),
+
+  // --- Stage 6 (Sprite Run 3): remaining 31 wired first-country species ---
+  // The Slavic original, not the count in the cape: a body bloated and dark with other people's blood, face more corpse than man, strong the way a swollen river is strong.
+  vampire: S(`
+    <path d="M29 44 L9 36 L16 62 L11 76 L32 72 Z" fill="#3a2938"/>
+    <path d="M71 44 L91 36 L84 62 L89 76 L68 72 Z" fill="#3a2938"/>
+    <path d="M32 45 L17 44 L22 61 L33 63 Z" fill="#592836"/>
+    <path d="M68 45 L83 44 L78 61 L67 63 Z" fill="#592836"/>
+    <ellipse cx="50" cy="64" rx="24" ry="23" fill="#4f222d"/>
+    <path d="M30 52 Q 50 45 70 52 L73 84 Q 50 90 27 84 Z" fill="#2e2330"/>
+    <ellipse cx="50" cy="65" rx="16" ry="15" fill="#6b2937"/>
+    <path d="M28 53 Q 16 62 19 73 M72 53 Q 84 62 81 73" fill="none" stroke="#8c5a64" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M16 74 L14 80 M19 75 L19 81 M84 74 L86 80 M81 75 L81 81" stroke="#36262d" stroke-width="2" stroke-linecap="round"/>
+    <path d="M40 83 L38 90 M60 83 L62 90" stroke="#3d2c3a" stroke-width="5.6" stroke-linecap="round"/>
+    <ellipse cx="50" cy="36" rx="16.5" ry="15.5" fill="#9c6a74"/>
+    <path d="M34 33 Q 36 16 50 18 Q 64 16 66 33 L60 27 L54 31 L48 25 L41 31 Z" fill="#231c29"/>
+    <path d="M34 38 L27 32 L33 43 Z M66 38 L73 32 L67 43 Z" fill="#9c6a74"/>
+    <path d="M39 33 L47 36 M61 33 L53 36" stroke="#3d1e29" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="43.5" cy="37" r="3.4" fill="#e84b43"/>
+    <circle cx="56.5" cy="37" r="3.4" fill="#e84b43"/>
+    <circle cx="43.5" cy="37" r="1.4" fill="#1a1219"/>
+    <circle cx="56.5" cy="37" r="1.4" fill="#1a1219"/>
+    <path d="M41 45 Q 50 51 59 45 Q 50 43 41 45 Z" fill="#3a161f"/>
+    <path d="M43 45 L45 50 L47 46 M53 46 L55 50 L57 45" fill="#f5efe2"/>
+    <ellipse cx="45" cy="51.5" rx="1.6" ry="2.4" fill="#a82633"/>`),
+  // Centuries in, the human shape is nearly gone: limbs too long, skin stretched into wings, face gone bat. Power, in this line, costs you your face.
+  'master-vampire': S(`
+    <path d="M41 42 L8 14 L5 46 L17 44 L14 66 L29 58 L38 66 Z" fill="#322338"/>
+    <path d="M59 42 L92 14 L95 46 L83 44 L86 66 L71 58 L62 66 Z" fill="#322338"/>
+    <path d="M39 44 L13 22 L11 43 L20 42 L19 59 L31 53 L39 60 Z" fill="#5e273a"/>
+    <path d="M61 44 L87 22 L89 43 L80 42 L81 59 L69 53 L61 60 Z" fill="#5e273a"/>
+    <path d="M41 42 L8 14 M35 47 L17 44 M37 54 L29 58" stroke="#221726" stroke-width="2" stroke-linecap="round"/>
+    <path d="M59 42 L92 14 M65 47 L83 44 M63 54 L71 58" stroke="#221726" stroke-width="2" stroke-linecap="round"/>
+    <path d="M8 14 L5 10 M92 14 L95 10" stroke="#c9bfb2" stroke-width="2" stroke-linecap="round"/>
+    <path d="M40 42 Q 50 38 60 42 L57 74 Q 50 78 43 74 Z" fill="#3b2c42"/>
+    <path d="M43 49 L57 49 M44 55 L56 55 M45 61 L55 61" stroke="#6b4d6e" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M44 72 L36 89 L31 90 M56 72 L64 89 L69 90" fill="none" stroke="#3b2c42" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M42 25 L34 8 L48 20 Z" fill="#46354f"/>
+    <path d="M58 25 L66 8 L52 20 Z" fill="#46354f"/>
+    <path d="M42.5 23 L37 13 L46.5 20 Z" fill="#823b52"/>
+    <path d="M57.5 23 L63 13 L53.5 20 Z" fill="#823b52"/>
+    <ellipse cx="50" cy="31" rx="12" ry="11.5" fill="#523f5c"/>
+    <path d="M47 32 L50 26 L53 32 Z" fill="#823b52"/>
+    <circle cx="44" cy="30" r="3" fill="#ff5247"/>
+    <circle cx="56" cy="30" r="3" fill="#ff5247"/>
+    <circle cx="44" cy="30" r="1.2" fill="#180d12"/>
+    <circle cx="56" cy="30" r="1.2" fill="#180d12"/>
+    <path d="M42 36 Q 50 42 58 36 Z" fill="#21131c"/>
+    <path d="M44 36.5 L45.5 42 L47.5 37 M52.5 37 L54.5 42 L56 36.5" fill="#f5efe2"/>`),
+  // The trade finished: a withered corpse in rotted finery whose soul lives in a sealed reliquary jar it hides and guards. Break the body and it pours itself back out of the jar.
+  lich: S(`
+    <path d="M80 20 L76 89" stroke="#d9d0be" stroke-width="3.6" stroke-linecap="round"/>
+    <circle cx="80" cy="18" r="7.5" fill="#b59be0" opacity="0.38"/>
+    <path d="M80 10 Q 86 17 80 23 Q 74 17 80 10 Z" fill="#dfd0fa"/>
+    <path d="M32 39 L17 55 L24 62 L35 50 Z" fill="#3a2947"/>
+    <path d="M68 39 L82 52 L75 59 L64 49 Z" fill="#3a2947"/>
+    <path d="M31 38 Q 50 32 69 38 L76 88 L62 83 L50 89 L38 83 L24 88 Z" fill="#3d2c4a"/>
+    <path d="M44 40 L56 40 L58 86 L50 89 L42 86 Z" fill="#5c283e"/>
+    <path d="M44 40 L44 86 M56 40 L56 86" stroke="#c99c49" stroke-width="2" stroke-dasharray="6 4"/>
+    <path d="M33 39 L26 24 L42 33 Z M67 39 L74 24 L58 33 Z" fill="#2c1f36"/>
+    <path d="M43 46 L57 46 M42 52 L58 52 M44 58 L56 58" stroke="#e5dec8" stroke-width="2.2" stroke-linecap="round"/>
+    <ellipse cx="50" cy="27" rx="10.5" ry="12" fill="#d9d2c0"/>
+    <path d="M43 34 L57 34 L55 40 L45 40 Z" fill="#c2baa6"/>
+    <path d="M46 37 L46 40 M50 37 L50 40 M54 37 L54 40" stroke="#453b4a" stroke-width="1.3"/>
+    <path d="M39 19 L41 9 L46 15 L50 7 L54 15 L59 9 L61 19 Z" fill="#c99c49"/>
+    <circle cx="50" cy="14" r="2" fill="#b59be0"/>
+    <circle cx="45.5" cy="26" r="3.1" fill="#1e1726"/>
+    <circle cx="54.5" cy="26" r="3.1" fill="#1e1726"/>
+    <circle cx="45.5" cy="26" r="1.5" fill="#d5c4f0"/>
+    <circle cx="54.5" cy="26" r="1.5" fill="#d5c4f0"/>
+    <ellipse cx="22" cy="68" rx="9" ry="11" fill="#b59be0" opacity="0.32"/>
+    <rect x="15" y="60" width="14" height="16" rx="5" fill="#6b5c78"/>
+    <rect x="17" y="62" width="10" height="12" rx="3.5" fill="#c9b4f0"/>
+    <circle cx="22" cy="68" r="3.2" fill="#f3ebff"/>
+    <rect x="17" y="56" width="10" height="4.5" rx="1.5" fill="#c99c49"/>
+    <path d="M22 56 Q 27 48 36 46" fill="none" stroke="#d5c4f0" stroke-width="1.8" stroke-linecap="round" opacity="0.8"/>`),
+  // The keening woman of Irish lore, whose cry is heard in the night before a death in the family she follows.
+  banshee: S(`
+    <path d="M22 28 Q 10 38 14 52 M78 28 Q 90 38 86 52" fill="none" stroke="#b8dce6" stroke-width="2.2" stroke-linecap="round" opacity="0.7"/>
+    <path d="M16 20 Q 4 36 9 56 M84 20 Q 96 36 91 56" fill="none" stroke="#9ac8d6" stroke-width="1.6" stroke-linecap="round" opacity="0.45"/>
+    <path d="M35 28 Q 20 40 16 70 Q 25 65 32 76 Q 28 52 38 40 Z" fill="#899aa6"/>
+    <path d="M65 28 Q 80 40 84 70 Q 75 65 68 76 Q 72 52 62 40 Z" fill="#899aa6"/>
+    <path d="M36 42 Q 50 38 64 42 L74 86 Q 63 79 56 88 Q 50 80 44 88 Q 37 79 26 86 Z" fill="#cbd8de"/>
+    <path d="M40 44 Q 50 41 60 44 L65 82 Q 56 77 50 84 Q 44 77 35 82 Z" fill="#e1ebef"/>
+    <path d="M37 47 Q 23 44 19 32 M63 47 Q 77 44 81 32" fill="none" stroke="#d5e2e8" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M34 33 Q 33 14 50 14 Q 67 14 66 33 Q 65 44 58 46 L42 46 Q 35 44 34 33 Z" fill="#a2b2bd"/>
+    <ellipse cx="50" cy="31" rx="11.5" ry="13" fill="#e8f0f2"/>
+    <path d="M38 28 Q 43 17 50 19 Q 57 17 62 28 Q 57 22 50 24 Q 43 22 38 28 Z" fill="#899aa6"/>
+    <circle cx="45.5" cy="29.5" r="2.7" fill="#598294"/>
+    <circle cx="54.5" cy="29.5" r="2.7" fill="#598294"/>
+    <circle cx="45.5" cy="29.5" r="1.2" fill="#e8f9ff"/>
+    <circle cx="54.5" cy="29.5" r="1.2" fill="#e8f9ff"/>
+    <path d="M45 32.5 L44.5 38 M55 32.5 L55.5 38" stroke="#9ec9d9" stroke-width="1.5" stroke-linecap="round"/>
+    <ellipse cx="50" cy="38.5" rx="3.4" ry="4.5" fill="#2c3942"/>`),
+  // The classic: the lid splits into a mouth full of teeth, a tongue like a rug, little legs under the box. It has learned the great secret of its kind — everything alive eventually tries to open it.
+  mimic: S(`
+    <path d="M31 79 L25 90 M42 80 L40 90 M58 80 L60 90 M69 79 L75 90" stroke="#6b4a2f" stroke-width="4.8" stroke-linecap="round"/>
+    <ellipse cx="24" cy="90" rx="3.5" ry="2.2" fill="#4f3723"/>
+    <ellipse cx="40" cy="90" rx="3.5" ry="2.2" fill="#4f3723"/>
+    <ellipse cx="60" cy="90" rx="3.5" ry="2.2" fill="#4f3723"/>
+    <ellipse cx="76" cy="90" rx="3.5" ry="2.2" fill="#4f3723"/>
+    <rect x="20" y="56" width="60" height="26" rx="4" fill="#7d5635"/>
+    <rect x="25" y="56" width="6" height="26" fill="#4c5059"/>
+    <rect x="69" y="56" width="6" height="26" fill="#4c5059"/>
+    <rect x="20" y="76" width="60" height="6" rx="2" fill="#4c5059"/>
+    <path d="M21 57 L79 57 L79 34 L21 43 Z" fill="#1e1513"/>
+    <path d="M24 57 L29 49 L34 57 L39 49 L44 57 L49 49 L54 57 L59 49 L64 57 L69 49 L74 57 Z" fill="#ebe1cb"/>
+    <circle cx="38" cy="46" r="3" fill="#f0c850"/>
+    <circle cx="62" cy="44" r="3" fill="#f0c850"/>
+    <circle cx="38" cy="46" r="1.3" fill="#1f1814"/>
+    <circle cx="62" cy="44" r="1.3" fill="#1f1814"/>
+    <g transform="rotate(-17 20 43)">
+    <path d="M19 41 Q 19 20 50 20 Q 81 20 81 41 Z" fill="#8f6440"/>
+    <rect x="25" y="22" width="6" height="19" fill="#555a63"/>
+    <rect x="69" y="22" width="6" height="19" fill="#555a63"/>
+    <rect x="19" y="37" width="62" height="5" fill="#4c5059"/>
+    <path d="M23 42 L28 49 L33 42 L38 49 L43 42 L48 49 L53 42 L58 49 L63 42 L68 49 L73 42 L78 49 L80 42 Z" fill="#ebe1cb"/>
+    </g>
+    <path d="M40 54 Q 48 65 56 77 Q 67 87 79 83 Q 85 80 80 73 Q 68 74 59 55 Z" fill="#c95b6c"/>
+    <path d="M46 57 Q 55 69 69 79" fill="none" stroke="#993b4b" stroke-width="2" stroke-linecap="round"/>
+    <rect x="44" y="58" width="12" height="11" rx="2.5" fill="#c99c49"/>
+    <circle cx="50" cy="63.5" r="2" fill="#3a2c16"/>`),
+  // Every tamer who ever lived is written in it, in order, and the last pages are still wet. What it does to a name written in anger, the stories refuse to say twice.
+  'the-book-of-names': S(`
+    <ellipse cx="50" cy="52" rx="38" ry="30" fill="#9a72c9" opacity="0.18"/>
+    <path d="M12 40 Q 28 32 50 42 L50 82 Q 28 74 12 80 Z" fill="#4f2435"/>
+    <path d="M88 40 Q 72 32 50 42 L50 82 Q 72 74 88 80 Z" fill="#4f2435"/>
+    <path d="M16 37 Q 31 30 50 41 L50 77 Q 31 69 16 75 Z" fill="#ebe3cf"/>
+    <path d="M84 37 Q 69 30 50 41 L50 77 Q 69 69 84 75 Z" fill="#e2d9c3"/>
+    <path d="M22 45 Q 34 42 44 47 M22 52 Q 34 49 44 54 M22 59 Q 34 56 44 61 M22 66 Q 34 63 44 68" fill="none" stroke="#7d6e62" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M56 47 Q 66 42 78 45 M56 54 Q 66 49 78 52 M56 61 Q 66 56 76 59" fill="none" stroke="#3c2647" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="75" cy="66" r="2.2" fill="#2b1838"/>
+    <path d="M75 68 Q 76 74 74 79" fill="none" stroke="#2b1838" stroke-width="1.8" stroke-linecap="round"/>
+    <rect x="47" y="40" width="6" height="42" rx="2" fill="#c99c49"/>
+    <path d="M12 40 L20 37 L14 48 Z M88 40 L80 37 L86 48 Z" fill="#c99c49"/>
+    <ellipse cx="50" cy="24" rx="14" ry="8.5" fill="#2b1824"/>
+    <ellipse cx="50" cy="24" rx="11.5" ry="6.5" fill="#eadcf8"/>
+    <circle cx="50" cy="24" r="4.8" fill="#8254ba"/>
+    <circle cx="50" cy="24" r="2.1" fill="#1e132b"/>
+    <circle cx="51.5" cy="22.5" r="1" fill="#ffffff"/>
+    <path d="M74 63 L86 24 Q 93 26 91 36 Q 87 48 77 56 Z" fill="#d9cfba"/>
+    <path d="M74 63 L88 21" stroke="#4f3b4a" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M22 25 Q 15 19 19 12 M78 21 Q 85 15 82 9" fill="none" stroke="#b996e0" stroke-width="2" stroke-linecap="round" opacity="0.75"/>`),
+  // A named blade, the way the old swords all had names: the last argument of a kingdom that no longer exists, still sharp, still undefeated, still waiting for somebody to ask the question.
+  'the-kings-answer': S(`
+    <path d="M20 34 Q 10 54 20 74 M80 34 Q 90 54 80 74" fill="none" stroke="#f0d378" stroke-width="2.4" stroke-linecap="round" opacity="0.75"/>
+    <path d="M13 42 Q 7 54 13 66 M87 42 Q 93 54 87 66" fill="none" stroke="#f0d378" stroke-width="1.6" stroke-linecap="round" opacity="0.45"/>
+    <path d="M54 28 Q 76 31 82 48 L72 46 L76 58 Q 62 50 53 40 Z" fill="#8f2d38"/>
+    <path d="M44 35 L56 35 L55 71 L50 90 L45 71 Z" fill="#adb6c2"/>
+    <path d="M50 35 L56 35 L55 71 L50 90 Z" fill="#dce3eb"/>
+    <line x1="50" y1="38" x2="50" y2="79" stroke="#7d8694" stroke-width="1.8"/>
+    <path d="M47 45 L50 42 L53 45 L50 48 Z M47 55 L50 52 L53 55 L50 58 Z" fill="#d9b252"/>
+    <path d="M18 27 Q 50 37 82 27 L77 38 Q 50 45 23 38 Z" fill="#c99c49"/>
+    <path d="M25 30 Q 50 37 75 30 L72 36 Q 50 41 28 36 Z" fill="#e8c36b"/>
+    <path d="M41 24 L43 16 L47 21 L50 14 L53 21 L57 16 L59 24 Z" fill="#e8c36b"/>
+    <rect x="46" y="10" width="8" height="20" rx="2.5" fill="#6b222c"/>
+    <path d="M46 15 L54 15 M46 20 L54 20 M46 25 L54 25" stroke="#c99c49" stroke-width="1.6"/>
+    <circle cx="50" cy="9" r="5.5" fill="#c99c49"/>
+    <circle cx="50" cy="9" r="2.8" fill="#a82838"/>
+    <circle cx="42" cy="35" r="2.8" fill="#ffe985"/>
+    <circle cx="58" cy="35" r="2.8" fill="#ffe985"/>
+    <circle cx="42" cy="35" r="1.2" fill="#21252e"/>
+    <circle cx="58" cy="35" r="1.2" fill="#21252e"/>`),
+  // Keeper of the deep places, hoarder of shining ore, whose breath is the old poison of the mountain. Miners blamed the kobold for a beautiful ore that looked like silver and poisoned them instead: that ore was cobalt.
+  kobold: S(`
+    <path d="M12 46 Q 22 40 31 48 Q 24 56 11 53 Z" fill="#8ca859" opacity="0.65"/>
+    <path d="M18 41 Q 26 37 33 43" fill="none" stroke="#b3cf7a" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+    <ellipse cx="50" cy="68" rx="22" ry="20" fill="#4f4842"/>
+    <path d="M31 60 Q 50 54 69 60 L66 84 L34 84 Z" fill="#3f3a36"/>
+    <path d="M31 62 Q 19 67 24 78" fill="none" stroke="#59524c" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M68 59 Q 80 56 82 44" fill="none" stroke="#59524c" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M80 60 L84 28" stroke="#8a6042" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M72 28 Q 84 22 94 32 L89 35 Q 84 29 73 32 Z" fill="#6f737d"/>
+    <path d="M34 39 L20 32 L32 48 Z M66 39 L80 32 L68 48 Z" fill="#696059"/>
+    <circle cx="50" cy="43" r="15.5" fill="#696059"/>
+    <path d="M32 40 Q 36 16 51 19 Q 68 20 68 40 Q 59 32 50 32 Q 41 32 32 40 Z" fill="#7d5336"/>
+    <path d="M45 27 L50 18 L55 27 L50 31 Z" fill="#528ce0"/>
+    <path d="M47 26 L50 20 L53 26 Z" fill="#a8d1ff"/>
+    <circle cx="44" cy="43" r="3" fill="#d9e878"/>
+    <circle cx="56" cy="43" r="3" fill="#d9e878"/>
+    <circle cx="44" cy="43" r="1.4" fill="#1e1c1a"/>
+    <circle cx="56" cy="43" r="1.4" fill="#1e1c1a"/>
+    <path d="M43 51 Q 50 55 57 51" fill="none" stroke="#332e2a" stroke-width="2" stroke-linecap="round"/>
+    <path d="M18 89 L25 72 L32 89 Z M28 89 L35 76 L41 89 Z" fill="#4f7fc9"/>
+    <path d="M22 89 L26 77 L30 89 Z M31 89 L35 80 L39 89 Z" fill="#9bc6ff"/>
+    <ellipse cx="43" cy="89" rx="7.5" ry="3.4" fill="#3a3531"/>
+    <ellipse cx="60" cy="89" rx="7.5" ry="3.4" fill="#3a3531"/>`),
+  // The third stage is not a metaphor: its scales turn to literal gold. A living fortune that swims — impossibly heavy, sinking like a stone and swimming anyway, hunted by everyone who has ever heard of it.
+  'the-golden-fish': S(`
+    <path d="M72 54 Q 91 37 96 49 Q 89 59 83 62 Q 92 71 91 81 Q 79 84 70 70 Z" fill="#d9a226"/>
+    <path d="M74 56 Q 89 43 92 50 Q 86 58 80 61 Q 87 68 87 76 Q 78 78 72 67 Z" fill="#f5cf5b"/>
+    <path d="M34 32 L39 17 L46 25 L52 14 L58 25 L65 18 L67 34 Q 52 38 34 32 Z" fill="#e6b332"/>
+    <path d="M39 30 L42 21 L47 27 L52 19 L57 27 L62 22 L63 32 Z" fill="#ffe680"/>
+    <ellipse cx="46" cy="60" rx="34" ry="30" fill="#d99f22"/>
+    <ellipse cx="45" cy="58" rx="31" ry="26" fill="#ecc03d"/>
+    <ellipse cx="44" cy="70" rx="28" ry="18" fill="#fae187"/>
+    <path d="M38 44 Q 44 48 50 44 M50 44 Q 56 48 62 44 M44 52 Q 50 56 56 52 M56 52 Q 62 56 68 52 M36 54 Q 42 58 48 54" fill="none" stroke="#b87e14" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+    <path d="M40 66 Q 50 80 62 76 Q 58 64 47 61 Z" fill="#e6b332"/>
+    <circle cx="27" cy="49" r="5.2" fill="#fff9db"/>
+    <circle cx="26" cy="49" r="2.7" fill="#241c12"/>
+    <circle cx="27.4" cy="47.5" r="1" fill="#ffffff"/>
+    <ellipse cx="15" cy="59" rx="3.6" ry="4.6" fill="#a87010"/>
+    <path d="M22 26 L24 20 L26 26 L32 28 L26 30 L24 36 L22 30 L16 28 Z" fill="#fff2a6"/>
+    <path d="M77 25 L78.5 21 L80 25 L84 26.5 L80 28 L78.5 32 L77 28 L73 26.5 Z" fill="#fff2a6"/>`),
+  // The seal-folk grown: a swimmer who sheds her seal skin to walk on land, and hides it under a stone against the day the shore asks too much of her. She watches the shore the way the shore watches her.
+  selkie: S(`
+    <ellipse cx="21" cy="83" rx="16" ry="7.5" fill="#6b737d"/>
+    <path d="M9 80 Q 21 67 36 78 Q 41 84 28 87 Q 13 88 9 80 Z" fill="#7c8794"/>
+    <circle cx="19" cy="78" r="2" fill="#545d66"/><circle cx="27" cy="80" r="1.8" fill="#545d66"/>
+    <path d="M68 74 Q 84 78 90 66 Q 87 60 79 67 Q 89 82 78 85 Q 70 86 64 81 Z" fill="#7c8794"/>
+    <path d="M35 28 Q 22 40 24 62 Q 33 56 38 48 Z M65 28 Q 78 40 74 62 Q 66 56 62 48 Z" fill="#46515c"/>
+    <path d="M40 42 Q 30 56 33 76 Q 47 84 68 80 Q 74 72 64 62 Q 56 54 56 42 Z" fill="#8996a3"/>
+    <path d="M42 42 Q 50 38 58 42 L61 67 Q 50 71 39 67 Z" fill="#b8c4d0"/>
+    <path d="M41 47 Q 29 56 32 68 M58 47 Q 68 56 64 67" fill="none" stroke="#d0dae3" stroke-width="4.4" stroke-linecap="round"/>
+    <ellipse cx="50" cy="29" rx="12" ry="12.5" fill="#dce5eb"/>
+    <path d="M36 27 Q 37 13 50 13 Q 63 13 64 27 Q 58 20 50 22 Q 42 20 36 27 Z" fill="#46515c"/>
+    <circle cx="45.5" cy="29" r="2.7" fill="#232830"/>
+    <circle cx="54.5" cy="29" r="2.7" fill="#232830"/>
+    <circle cx="46.3" cy="28" r="0.9" fill="#eef3f7"/>
+    <circle cx="55.3" cy="28" r="0.9" fill="#eef3f7"/>
+    <path d="M42 26 L49 26.5 M51 26.5 L58 26" stroke="#8996a3" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M47 35.5 Q 50 37.5 53 35.5" fill="none" stroke="#7c8794" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M12 88 Q 34 84 54 88 Q 72 91 88 86" fill="none" stroke="#9fd8e8" stroke-width="2.4" stroke-linecap="round" opacity="0.85"/>`),
+  // A pale child standing barefoot in deep snow at the crossroads, leaving no footprints, holding a traveller's lost glove. She returns what the snow takes.
+  'snow-child': S(`
+    <ellipse cx="50" cy="85" rx="39" ry="7.5" fill="#d9e8f0"/>
+    <ellipse cx="50" cy="84" rx="32" ry="5.5" fill="#edf6fa"/>
+    <rect x="73" y="42" width="7" height="42" rx="2" fill="#8b96a3"/>
+    <path d="M68 48 L88 45 L88 51 L68 53 Z" fill="#9ea8b5"/>
+    <path d="M72 42 Q 77 38 81 42 Z" fill="#edf6fa"/>
+    <path d="M35 46 Q 50 42 63 46 L67 80 Q 50 84 31 80 Z" fill="#dcebf2"/>
+    <path d="M39 48 Q 50 45 59 48 L61 78 Q 50 81 37 78 Z" fill="#eef6fa"/>
+    <path d="M36 52 Q 25 58 24 66" fill="none" stroke="#dcebf2" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M61 52 Q 69 60 66 68" fill="none" stroke="#dcebf2" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M21 63 Q 16 64 17 70 Q 19 74 25 73 Q 28 71 26 65 Z" fill="#9e4c3b"/>
+    <path d="M25 66 L29 64 L28 69 Z" fill="#9e4c3b"/>
+    <ellipse cx="44" cy="83" rx="3.4" ry="2" fill="#c7dbe6"/>
+    <ellipse cx="54" cy="83" rx="3.4" ry="2" fill="#c7dbe6"/>
+    <path d="M33 36 Q 33 17 49 17 Q 65 17 65 36 Q 64 46 58 48 L40 48 Q 34 46 33 36 Z" fill="#cfe2ed"/>
+    <circle cx="49" cy="34" r="11" fill="#edf5f7"/>
+    <path d="M39 30 Q 43 22 49 24 Q 55 22 59 30 Q 54 26 49 27 Q 44 26 39 30 Z" fill="#2d3440"/>
+    <circle cx="45" cy="34" r="2.4" fill="#263240"/>
+    <circle cx="53" cy="34" r="2.4" fill="#263240"/>
+    <circle cx="45.7" cy="33.2" r="0.8" fill="#d9f7ff"/>
+    <circle cx="53.7" cy="33.2" r="0.8" fill="#d9f7ff"/>
+    <path d="M47 40 Q 49 41.2 51 40" fill="none" stroke="#89a1b0" stroke-width="1.4" stroke-linecap="round"/>
+    <circle cx="20" cy="24" r="1.8" fill="#ffffff" opacity="0.85"/><circle cx="70" cy="22" r="2.2" fill="#ffffff" opacity="0.85"/><circle cx="30" cy="14" r="1.5" fill="#ffffff" opacity="0.75"/>`),
+  // The snow woman, beautiful and fatal in the blizzard, drifting barefoot over drifts she does not sink into. Travellers follow her voice out of the storm's heart and are found in spring, if they are found.
+  'yuki-onna': S(`
+    <ellipse cx="50" cy="86" rx="40" ry="7" fill="#cfe3ee"/>
+    <ellipse cx="50" cy="85" rx="32" ry="5" fill="#eaf5fa"/>
+    <path d="M10 30 Q 32 16 62 24 Q 82 28 92 20" fill="none" stroke="#b5d8e8" stroke-width="2" stroke-linecap="round" opacity="0.65"/>
+    <path d="M8 62 Q 26 52 44 60 M64 56 Q 82 48 94 56" fill="none" stroke="#b5d8e8" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
+    <path d="M37 22 Q 20 34 15 62 Q 25 56 32 66 Q 30 46 40 34 Z" fill="#232936"/>
+    <path d="M63 22 Q 80 34 86 60 Q 76 54 68 65 Q 70 45 60 34 Z" fill="#232936"/>
+    <path d="M36 39 L15 56 L26 68 L39 54 Z" fill="#d5e8f2"/>
+    <path d="M64 39 L85 56 L74 68 L61 54 Z" fill="#d5e8f2"/>
+    <path d="M36 38 Q 50 34 64 38 L72 80 Q 50 86 28 80 Z" fill="#e6f2f7"/>
+    <path d="M40 38 L50 50 L60 38 L50 47 Z" fill="#8cb8cf"/>
+    <rect x="37" y="54" width="26" height="7" rx="2" fill="#7aa6bf"/>
+    <path d="M41 61 L38 78 M59 61 L62 78" stroke="#b9d7e6" stroke-width="1.6" stroke-linecap="round"/>
+    <ellipse cx="44" cy="83" rx="3.2" ry="1.8" fill="#cde0eb"/>
+    <ellipse cx="56" cy="83" rx="3.2" ry="1.8" fill="#cde0eb"/>
+    <path d="M36 28 Q 36 10 50 10 Q 64 10 64 28 Q 63 39 57 41 L43 41 Q 37 39 36 28 Z" fill="#232936"/>
+    <ellipse cx="50" cy="27" rx="10.5" ry="12" fill="#f0f7fa"/>
+    <path d="M39 24 Q 44 14 50 17 Q 56 14 61 24 Q 56 19 50 21 Q 44 19 39 24 Z" fill="#232936"/>
+    <circle cx="45.5" cy="26.5" r="2.6" fill="#467c99"/>
+    <circle cx="54.5" cy="26.5" r="2.6" fill="#467c99"/>
+    <circle cx="45.5" cy="26.5" r="1.2" fill="#e6fbff"/>
+    <circle cx="54.5" cy="26.5" r="1.2" fill="#e6fbff"/>
+    <path d="M47 33.5 Q 50 35.5 53 33.5" fill="none" stroke="#85a8bd" stroke-width="1.5" stroke-linecap="round"/>
+    <circle cx="18" cy="22" r="2" fill="#ffffff" opacity="0.9"/><circle cx="83" cy="26" r="2.2" fill="#ffffff" opacity="0.9"/><circle cx="24" cy="76" r="1.8" fill="#ffffff" opacity="0.8"/><circle cx="77" cy="73" r="1.8" fill="#ffffff" opacity="0.8"/>`),
+  // A spindly frost-sprite who paints ferns of ice on cottage windows, tongue out in concentration, gold rime on his fingers. He signs every window in winter and bites every nose he can reach.
+  'jack-frost': S(`
+    <path d="M12 18 Q 22 24 28 36 M14 28 L23 26 M19 20 L21 29 M16 36 L25 32" fill="none" stroke="#b5e6f5" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+    <path d="M84 22 Q 77 32 72 44 M85 32 L76 31 M80 24 L78 34" fill="none" stroke="#b5e6f5" stroke-width="1.8" stroke-linecap="round" opacity="0.75"/>
+    <path d="M44 74 L37 89 L31 89 M56 74 L63 89 L69 89" fill="none" stroke="#4c7a96" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M42 46 Q 50 42 58 46 L62 76 L54 71 L50 78 L46 71 L38 76 Z" fill="#5e96b8"/>
+    <path d="M44 48 L56 48 L55 68 L50 73 L45 68 Z" fill="#8cc4e0"/>
+    <path d="M42 50 Q 26 48 22 36 M58 50 Q 72 48 76 38" fill="none" stroke="#5e96b8" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="22" cy="36" r="3.4" fill="#f0d36e"/>
+    <circle cx="76" cy="38" r="3.4" fill="#f0d36e"/>
+    <path d="M35 32 L26 24 L37 36 Z M65 32 L74 24 L63 36 Z" fill="#b8dff0"/>
+    <path d="M37 26 L40 12 L46 22 L50 9 L55 22 L61 13 L63 27 Z" fill="#d9f3ff"/>
+    <circle cx="50" cy="34" r="12.5" fill="#d6eef7"/>
+    <path d="M41 30 L47 32 M59 30 L53 32" stroke="#3c6680" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="45" cy="34" r="2.6" fill="#234861"/>
+    <circle cx="55" cy="34" r="2.6" fill="#234861"/>
+    <circle cx="45.8" cy="33.2" r="0.9" fill="#ffffff"/>
+    <circle cx="55.8" cy="33.2" r="0.9" fill="#ffffff"/>
+    <path d="M45 40 Q 50 43 55 40" fill="none" stroke="#3c6680" stroke-width="1.8" stroke-linecap="round"/>
+    <ellipse cx="53.5" cy="43" rx="2.4" ry="3.2" fill="#d96c78" transform="rotate(14 53.5 43)"/>
+    <circle cx="25" cy="31" r="1.8" fill="#ffe680"/><circle cx="79" cy="33" r="1.8" fill="#ffe680"/>`),
+  // The hunger spirit of the northern woods: it ate and ate through the long winter and was never, ever filled.
+  wendigo: S(`
+    <path d="M41 24 Q 26 16 20 6 M29 18 L18 19 M34 19 L31 8" fill="none" stroke="#b5c2cc" stroke-width="3" stroke-linecap="round"/>
+    <path d="M59 24 Q 74 16 80 6 M71 18 L82 19 M66 19 L69 8" fill="none" stroke="#b5c2cc" stroke-width="3" stroke-linecap="round"/>
+    <path d="M23 11 L20 15 M77 11 L80 15 M26 19 L25 23 M74 19 L75 23" stroke="#d9f4ff" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M36 44 Q 18 54 15 80 M64 44 Q 82 54 85 80" fill="none" stroke="#6c7d8a" stroke-width="5.6" stroke-linecap="round"/>
+    <path d="M12 80 L9 87 M15 81 L14 88 M18 80 L20 87 M82 80 L80 87 M85 81 L86 88 M88 80 L91 87" stroke="#c8d6e0" stroke-width="2" stroke-linecap="round"/>
+    <path d="M44 74 L38 89 M56 74 L62 89" stroke="#5e6e7a" stroke-width="5" stroke-linecap="round"/>
+    <path d="M34 42 Q 50 37 66 42 L61 62 L56 76 L44 76 L39 62 Z" fill="#5e6e7a"/>
+    <path d="M40 46 Q 50 43 60 46 M41 52 Q 50 49 59 52 M42 58 Q 50 56 58 58" fill="none" stroke="#c2d2de" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M45 64 L55 64 L53 73 L47 73 Z" fill="#323d47"/>
+    <path d="M33 41 Q 38 32 50 34 Q 62 32 67 41 L61 45 L50 42 L39 45 Z" fill="#8ea1b0"/>
+    <path d="M40 28 Q 41 18 50 18 Q 59 18 60 28 L57 42 Q 50 46 43 42 Z" fill="#dce6ed"/>
+    <path d="M43 38 L57 38 L55 45 L45 45 Z" fill="#2c3640"/>
+    <path d="M45 38 L46.5 42 L48 38 L50 42 L52 38 L53.5 42 L55 38" fill="#f0f6fa"/>
+    <circle cx="45" cy="29" r="3" fill="#1e2730"/>
+    <circle cx="55" cy="29" r="3" fill="#1e2730"/>
+    <circle cx="45" cy="29" r="1.4" fill="#8ef2ff"/>
+    <circle cx="55" cy="29" r="1.4" fill="#8ef2ff"/>
+    <path d="M22 86 Q 38 82 54 86 Q 68 89 80 85" fill="none" stroke="#b8dce8" stroke-width="2" stroke-linecap="round" opacity="0.6"/>`),
+  // A gangly wolf pup with ember flecks in its fur, all appetite and ankles, howling at a moon too big for the frame. Somewhere under the fur is a marquis of hell; today there is only the howling.
+  'wolf-pup': S(`
+    <circle cx="71" cy="28" r="22" fill="#f2ead2" opacity="0.85"/>
+    <circle cx="64" cy="22" r="4" fill="#e0d6b8" opacity="0.7"/>
+    <circle cx="78" cy="34" r="5" fill="#e0d6b8" opacity="0.65"/>
+    <path d="M62 72 Q 80 70 84 54 Q 77 54 71 63 Z" fill="#59575c"/>
+    <ellipse cx="50" cy="69" rx="18" ry="13" fill="#68666b" transform="rotate(-10 50 69)"/>
+    <path d="M36 74 L33 89 M44 76 L45 89 M58 75 L59 89 M64 73 L68 89" stroke="#525054" stroke-width="4.2" stroke-linecap="round"/>
+    <ellipse cx="32" cy="89" rx="4.2" ry="2.4" fill="#424045"/>
+    <ellipse cx="45" cy="89" rx="4.2" ry="2.4" fill="#424045"/>
+    <ellipse cx="59" cy="89" rx="4.2" ry="2.4" fill="#424045"/>
+    <ellipse cx="69" cy="89" rx="4.2" ry="2.4" fill="#424045"/>
+    <path d="M34 64 Q 30 49 36 40 L47 46 L46 65 Z" fill="#68666b"/>
+    <path d="M37 40 L45 30 L46 43 Z M31 41 L32 29 L39 39 Z" fill="#545257"/>
+    <circle cx="35" cy="44" r="10.5" fill="#78767d"/>
+    <path d="M26 42 Q 17 34 19 27 Q 25 25 32 34 Z" fill="#78767d"/>
+    <ellipse cx="19.5" cy="28" rx="2.6" ry="1.8" fill="#242226" transform="rotate(-35 19.5 28)"/>
+    <circle cx="23" cy="31" r="2.2" fill="#3a282a"/>
+    <path d="M29 41 Q 32 38 35 40" fill="none" stroke="#242226" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="48" cy="64" r="2" fill="#ff8a3d"/>
+    <circle cx="56" cy="68" r="1.8" fill="#ffb347"/>
+    <circle cx="41" cy="57" r="1.6" fill="#ff8a3d"/>
+    <circle cx="62" cy="62" r="1.6" fill="#ffb347"/>
+    <path d="M12 22 Q 16 17 22 18 M9 28 Q 12 24 16 24" fill="none" stroke="#c7b999" stroke-width="1.8" stroke-linecap="round" opacity="0.8"/>`),
+  // A great grey wolf on a ridge, breath smoking, small griffin wings folded tight as secrets against its back. The wings came in before the fire did. He practices in private, where the pack can't see him hope.
+  wolf: S(`
+    <path d="M10 90 L26 78 L78 80 L92 90 Z" fill="#5e5c61"/>
+    <path d="M72 58 Q 90 54 92 40 Q 82 40 76 50 Z" fill="#4f4d52"/>
+    <path d="M38 72 L34 86 M47 73 L47 86 M62 73 L63 86 M71 71 L75 86" stroke="#47454a" stroke-width="5" stroke-linecap="round"/>
+    <ellipse cx="54" cy="62" rx="23" ry="14" fill="#636166"/>
+    <path d="M40 52 Q 52 38 69 44 Q 65 55 48 58 Z" fill="#9c7a4c"/>
+    <path d="M45 50 L62 47 M48 54 L63 51" stroke="#6e5230" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M34 59 L25 36 L40 38 L46 58 Z" fill="#706e75"/>
+    <path d="M34 52 L29 58 L37 59 L34 65 L43 62" fill="#7d7b82"/>
+    <path d="M27 32 L24 19 L34 29 Z M34 31 L39 19 L40 32 Z" fill="#59575c"/>
+    <ellipse cx="29" cy="36" rx="12" ry="9.5" fill="#7a7880"/>
+    <path d="M14 38 L25 34 L26 42 L15 43 Z" fill="#6b6970"/>
+    <circle cx="14.5" cy="39" r="2.2" fill="#242226"/>
+    <circle cx="27" cy="34" r="2.6" fill="#ffb347"/>
+    <circle cx="26.5" cy="34" r="1.2" fill="#1e1814"/>
+    <path d="M13 42 Q 6 40 7 34 Q 11 33 13 37" fill="none" stroke="#c9c7cc" stroke-width="2.4" stroke-linecap="round" opacity="0.8"/>
+    <circle cx="6" cy="30" r="2.5" fill="#d9d7dc" opacity="0.65"/>
+    <circle cx="48" cy="64" r="2" fill="#ff8a3d"/>
+    <circle cx="58" cy="67" r="1.8" fill="#ffb347"/>
+    <circle cx="66" cy="61" r="1.8" fill="#ff8a3d"/>`),
+  // The marquis: griffin wings, serpent tail, fire in his breath — and in the lore, a demon who hopes to be forgiven and go home after twelve hundred years. Solid, loyal, strong.
+  marchosias: S(`
+    <path d="M40 46 L16 14 L8 30 L20 35 L12 44 L34 52 Z" fill="#826138"/>
+    <path d="M36 46 L18 20 L13 30 L24 35 L18 42 L34 49 Z" fill="#b88e54"/>
+    <path d="M52 46 L76 10 L94 24 L82 32 L92 40 L76 47 L84 54 L58 55 Z" fill="#9c7644"/>
+    <path d="M56 46 L76 18 L87 26 L77 33 L85 40 L72 46 L77 51 L58 52 Z" fill="#d4ab6a"/>
+    <path d="M68 68 Q 88 76 92 56 Q 90 46 82 52" fill="none" stroke="#466b4c" stroke-width="5.2" stroke-linecap="round"/>
+    <ellipse cx="82" cy="51" rx="5.5" ry="3.8" fill="#56825c" transform="rotate(-18 82 51)"/>
+    <circle cx="80.5" cy="50" r="1.4" fill="#ffd966"/>
+    <path d="M77 53 L73 55" stroke="#c95b6c" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M37 74 L33 89 M46 75 L46 89 M60 75 L61 89 M69 73 L73 89" stroke="#47454a" stroke-width="5.2" stroke-linecap="round"/>
+    <ellipse cx="53" cy="64" rx="22" ry="14" fill="#5d5b61"/>
+    <path d="M35 60 L26 36 L41 37 L46 58 Z" fill="#6b6970"/>
+    <path d="M34 52 L28 59 L37 60 L33 66 L43 63" fill="#7d7b82"/>
+    <path d="M27 31 L24 17 L34 28 Z M34 30 L39 17 L40 31 Z" fill="#545257"/>
+    <ellipse cx="29" cy="35" rx="12" ry="9.5" fill="#76747c"/>
+    <path d="M14 37 L25 33 L26 42 L15 42 Z" fill="#65636b"/>
+    <path d="M14 40 Q 4 42 5 33 Q 11 33 15 38 Z" fill="#ff7a2e"/>
+    <path d="M12 39 Q 6 39 7 35 Q 11 35 14 38 Z" fill="#ffd966"/>
+    <circle cx="27" cy="33" r="2.7" fill="#ffd966"/>
+    <circle cx="26.5" cy="33" r="1.2" fill="#1e1814"/>
+    <circle cx="48" cy="64" r="2" fill="#ff8a3d"/>
+    <circle cx="57" cy="67" r="1.8" fill="#ffb347"/>
+    <circle cx="64" cy="61" r="1.8" fill="#ff8a3d"/>`),
+  // The fire-breathing composite: lion, goat, and serpent in one body, and none of the three in charge for long. Three tempers, and a set of teeth for each.
+  chimera: S(`
+    <path d="M72 64 Q 90 66 90 44 Q 88 32 78 36" fill="none" stroke="#3c6e47" stroke-width="5.6" stroke-linecap="round"/>
+    <ellipse cx="78" cy="35" rx="7" ry="4.8" fill="#4c8759" transform="rotate(-14 78 35)"/>
+    <circle cx="75.5" cy="34" r="1.8" fill="#d8e878"/><circle cx="75.2" cy="34" r="0.8" fill="#18241d"/>
+    <path d="M71 36 L66 38" stroke="#c95b6c" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M46 53 L50 34 L61 36 L58 55 Z" fill="#dcd4c2"/>
+    <path d="M51 28 Q 42 20 38 25" fill="none" stroke="#78664e" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M56 27 Q 64 16 72 22" fill="none" stroke="#78664e" stroke-width="3.6" stroke-linecap="round"/>
+    <ellipse cx="47" cy="34" rx="4.5" ry="2.2" fill="#c7bda8" transform="rotate(-24 47 34)"/>
+    <ellipse cx="57" cy="33" rx="9.5" ry="7.8" fill="#e8e0ce"/>
+    <path d="M58 40 L63 50 L55 47 L54 40 Z" fill="#bfb49d"/>
+    <circle cx="60" cy="32" r="2.4" fill="#f0d966"/>
+    <rect x="58.4" y="31.3" width="3.2" height="1.4" rx="0.5" fill="#1e1814"/>
+    <path d="M36 73 L32 89 M45 75 L45 89 M60 75 L61 89 M69 72 L73 89" stroke="#b37f40" stroke-width="5.2" stroke-linecap="round"/>
+    <ellipse cx="53" cy="65" rx="23" ry="14" fill="#cc944d"/>
+    <circle cx="31" cy="52" r="17" fill="#8c4e2b"/>
+    <path d="M18 42 L13 48 L19 52 L14 59 L22 61 M40 37 L46 42 L43 49" fill="#8c4e2b"/>
+    <circle cx="29" cy="51" r="12" fill="#d9a157"/>
+    <path d="M22 40 L19 32 L27 38 Z M35 40 L39 32 L38 40 Z" fill="#cc944d"/>
+    <ellipse cx="21" cy="55" rx="6" ry="5" fill="#e6b673"/>
+    <path d="M15 56 Q 4 58 6 48 Q 12 48 16 53 Z" fill="#ff7a2e"/>
+    <path d="M13 55 Q 7 55 8 51 Q 12 50 15 53 Z" fill="#ffd966"/>
+    <circle cx="25" cy="48" r="2.6" fill="#ffd966"/><circle cx="24.5" cy="48" r="1.2" fill="#1e1814"/>
+    <circle cx="33" cy="48" r="2.4" fill="#ffd966"/><circle cx="32.5" cy="48" r="1.1" fill="#1e1814"/>`),
+  // A broad-headed calf in a stone corridor that is clearly a maze, looking for the middle of it with real commitment. Somewhere in the middle is the rest of him. He can hear it stamping.
+  'bull-calf': S(`
+    <rect x="6" y="18" width="16" height="71" rx="2" fill="#7d7a73"/>
+    <rect x="78" y="18" width="16" height="71" rx="2" fill="#7d7a73"/>
+    <path d="M6 36 L22 36 M6 56 L22 56 M6 74 L22 74 M78 36 L94 36 M78 56 L94 56 M78 74 L94 74" stroke="#5e5c56" stroke-width="1.8"/>
+    <path d="M67 64 Q 77 67 76 76" fill="none" stroke="#6b4432" stroke-width="2.6" stroke-linecap="round"/>
+    <ellipse cx="76" cy="77" rx="3" ry="4" fill="#4a2e22"/>
+    <path d="M38 74 L35 88 M47 75 L46 84 M58 75 L59 88 M66 73 L69 88" stroke="#754935" stroke-width="4.8" stroke-linecap="round"/>
+    <ellipse cx="35" cy="89" rx="3.4" ry="2.2" fill="#36241d"/>
+    <ellipse cx="46" cy="85" rx="3.4" ry="2.2" fill="#36241d"/>
+    <ellipse cx="59" cy="89" rx="3.4" ry="2.2" fill="#36241d"/>
+    <ellipse cx="69" cy="89" rx="3.4" ry="2.2" fill="#36241d"/>
+    <ellipse cx="52" cy="65" rx="20" ry="14" fill="#8c5840"/>
+    <ellipse cx="46" cy="64" rx="12" ry="11" fill="#996248"/>
+    <path d="M27 39 Q 23 30 29 28 Q 33 32 33 39 Z M47 39 Q 51 30 45 28 Q 41 32 41 39 Z" fill="#e6dcc8"/>
+    <ellipse cx="22" cy="45" rx="6" ry="3.2" fill="#754935" transform="rotate(-18 22 45)"/>
+    <ellipse cx="52" cy="45" rx="6" ry="3.2" fill="#754935" transform="rotate(18 52 45)"/>
+    <ellipse cx="37" cy="48" rx="14" ry="12.5" fill="#996248"/>
+    <ellipse cx="37" cy="56" rx="9" ry="5.8" fill="#c79e88"/>
+    <circle cx="33.5" cy="55.5" r="1.6" fill="#4f3226"/><circle cx="40.5" cy="55.5" r="1.6" fill="#4f3226"/>
+    <circle cx="31.5" cy="46" r="2.6" fill="#241c18"/><circle cx="42.5" cy="46" r="2.6" fill="#241c18"/>
+    <circle cx="32.2" cy="45.2" r="0.8" fill="#f5ede0"/><circle cx="43.2" cy="45.2" r="0.8" fill="#f5ede0"/>
+    <path d="M28 42 L35 44 M46 42 L39 44" stroke="#593525" stroke-width="2" stroke-linecap="round"/>`),
+  // A bull-headed giant standing in the heart of the labyrinth, one hand flat against the wall, listening for visitors. He did not build the maze and he cannot leave it.
+  minotaur: S(`
+    <rect x="77" y="10" width="18" height="80" rx="2" fill="#7d7a73"/>
+    <path d="M77 28 L95 28 M77 48 L95 48 M77 68 L95 68" stroke="#5e5c56" stroke-width="2"/>
+    <path d="M28 46 Q 16 58 20 74" fill="none" stroke="#7d4d38" stroke-width="9.5" stroke-linecap="round"/>
+    <circle cx="20" cy="75" r="5" fill="#6b402e"/>
+    <path d="M68 46 Q 76 47 78 52" fill="none" stroke="#7d4d38" stroke-width="9.5" stroke-linecap="round"/>
+    <rect x="73" y="46" width="8" height="12" rx="3" fill="#6b402e"/>
+    <path d="M39 74 L35 89 M59 74 L63 89" stroke="#754733" stroke-width="7.5" stroke-linecap="round"/>
+    <ellipse cx="35" cy="89" rx="5.2" ry="3" fill="#36241d"/>
+    <ellipse cx="63" cy="89" rx="5.2" ry="3" fill="#36241d"/>
+    <path d="M28 42 Q 49 34 70 42 L64 76 L34 76 Z" fill="#8c5840"/>
+    <path d="M34 65 L64 65 L62 78 L36 78 Z" fill="#594a3c"/>
+    <rect x="34" y="64" width="30" height="4" fill="#c99c49"/>
+    <path d="M38 48 Q 49 52 60 48 M49 48 L49 62" fill="none" stroke="#6b402e" stroke-width="2" stroke-linecap="round"/>
+    <path d="M34 25 Q 17 20 19 6 Q 25 14 37 19 Z" fill="#ebe2ce"/>
+    <path d="M64 25 Q 81 20 79 6 Q 73 14 61 19 Z" fill="#ebe2ce"/>
+    <ellipse cx="31" cy="29" rx="6" ry="3.2" fill="#754733" transform="rotate(-18 31 29)"/>
+    <ellipse cx="67" cy="29" rx="6" ry="3.2" fill="#754733" transform="rotate(18 67 29)"/>
+    <ellipse cx="49" cy="31" rx="14.5" ry="13" fill="#996248"/>
+    <ellipse cx="49" cy="39" rx="9.5" ry="6" fill="#c79e88"/>
+    <circle cx="45.5" cy="38.5" r="1.7" fill="#4f3226"/><circle cx="52.5" cy="38.5" r="1.7" fill="#4f3226"/>
+    <circle cx="49" cy="43" r="3.4" fill="none" stroke="#c99c49" stroke-width="2.2"/>
+    <path d="M39 26 L47 28 M59 26 L51 28" stroke="#4f2d1e" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="43" cy="29" r="2.6" fill="#f0d966"/><circle cx="43" cy="29" r="1.2" fill="#1e1814"/>
+    <circle cx="55" cy="29" r="2.6" fill="#f0d966"/><circle cx="55" cy="29" r="1.2" fill="#1e1814"/>`),
+  // A huge ogre in a miller's stolen coat, counting his seven-league boots by the fire, lips moving. He is not stupid; he is slow in the specific way a landslide is slow.
+  ogre: S(`
+    <ellipse cx="46" cy="60" rx="28" ry="26" fill="#8f8372"/>
+    <path d="M22 46 Q 46 38 70 46 L73 84 L19 84 Z" fill="#a69a88"/>
+    <path d="M46 43 L46 84" stroke="#6e6354" stroke-width="2.2"/>
+    <rect x="27" y="64" width="12" height="10" rx="1.5" fill="#7d7262"/>
+    <circle cx="43" cy="54" r="2" fill="#594f42"/><circle cx="43" cy="64" r="2" fill="#594f42"/><circle cx="43" cy="74" r="2" fill="#594f42"/>
+    <path d="M21 52 Q 11 64 16 76 M70 50 Q 81 58 76 70" fill="none" stroke="#9e9280" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="17" cy="77" r="5" fill="#8c7a62"/>
+    <circle cx="76" cy="70" r="5" fill="#8c7a62"/>
+    <circle cx="46" cy="28" r="16" fill="#9c896e"/>
+    <path d="M31 27 L25 25 L30 33 Z M61 27 L67 25 L62 33 Z" fill="#8c7a62"/>
+    <path d="M33 21 Q 46 13 59 21 Q 53 19 46 21 Q 39 19 33 21 Z" fill="#5c4b3a"/>
+    <circle cx="40" cy="28" r="2.6" fill="#241e18"/><circle cx="52" cy="28" r="2.6" fill="#241e18"/>
+    <ellipse cx="46" cy="34" rx="4.5" ry="3.2" fill="#8a775e"/>
+    <path d="M38 39 Q 46 44 54 39" fill="none" stroke="#4f4032" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M40 40 L42 36 L44 40 M49 40 L51 36 L53 40" fill="#efe9d8"/>
+    <path d="M68 66 L79 66 L79 83 L88 85 L88 89 L68 89 Z" fill="#4f2f1e"/>
+    <path d="M74 63 L85 63 L85 82 L95 84 L95 89 L74 89 Z" fill="#663e28"/>
+    <path d="M74 66 L85 66" stroke="#c99c49" stroke-width="2.4"/>
+    <path d="M8 89 Q 15 69 24 89 Z" fill="#ff7a2e"/>
+    <path d="M12 89 Q 16 76 21 89 Z" fill="#ffd966"/>
+    <ellipse cx="36" cy="89" rx="9" ry="4" fill="#6b5c49"/>
+    <ellipse cx="56" cy="89" rx="9" ry="4" fill="#6b5c49"/>`),
+  // A goblin-kin border reiver with an iron pikestaff, dipping his cap in a pool he does not discuss. He dyes his cap in the only dye his trade provides; if it ever dries out, so does he.
+  redcap: S(`
+    <ellipse cx="74" cy="87" rx="18" ry="5" fill="#6e1d24"/>
+    <ellipse cx="74" cy="87" rx="12" ry="3" fill="#992832"/>
+    <path d="M18 14 L24 90" stroke="#6e533c" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M18 4 L12 19 L18 16 L24 19 Z" fill="#7c828c"/>
+    <path d="M36 37 L19 30 L33 45 Z M64 37 L81 30 L67 45 Z" fill="#717548"/>
+    <ellipse cx="50" cy="67" rx="17" ry="19" fill="#4f5236"/>
+    <path d="M34 59 L66 59 L63 82 L37 82 Z" fill="#4a3c32"/>
+    <path d="M35 61 Q 22 57 20 48" fill="none" stroke="#717548" stroke-width="5.6" stroke-linecap="round"/>
+    <path d="M65 61 Q 77 67 74 79" fill="none" stroke="#717548" stroke-width="5.6" stroke-linecap="round"/>
+    <path d="M42 81 L39 89 M58 81 L61 89" stroke="#5e613c" stroke-width="5" stroke-linecap="round"/>
+    <ellipse cx="39" cy="89" rx="6" ry="3" fill="#4f545c"/>
+    <ellipse cx="61" cy="89" rx="6" ry="3" fill="#4f545c"/>
+    <circle cx="50" cy="41" r="14.5" fill="#7d8250"/>
+    <path d="M34 36 Q 36 15 53 16 Q 68 18 73 34 Q 65 36 62 32 Q 52 29 34 36 Z" fill="#a8202c"/>
+    <path d="M68 33 Q 73 39 71 45 Q 67 42 66 36 Z" fill="#c72a38"/>
+    <circle cx="71" cy="51" r="2" fill="#a8202c"/><circle cx="72" cy="58" r="1.7" fill="#a8202c"/>
+    <path d="M39 38 L47 41 M61 38 L53 41" stroke="#3c4024" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="44" cy="42" r="2.8" fill="#e8d25a"/><circle cx="44" cy="42" r="1.3" fill="#1e1c1a"/>
+    <circle cx="56" cy="42" r="2.8" fill="#e8d25a"/><circle cx="56" cy="42" r="1.3" fill="#1e1c1a"/>
+    <path d="M42 49 Q 50 54 58 49 Z" fill="#32331c"/>
+    <path d="M44 49 L46 52.5 L48 49 M52 49 L54 52.5 L56 49" fill="#efe9db"/>`),
+  // A fluffy eagle chick with the beginnings of lion paws, sitting on a hoard of stolen spoons. Half eagle, half lion, all magpie. The spoons are a beginning; gold is a habit it grows into.
+  eaglet: S(`
+    <path d="M22 87 L44 82 M56 83 L80 88 M30 89 L64 87" stroke="#b8c0c9" stroke-width="2.8" stroke-linecap="round"/>
+    <ellipse cx="21" cy="87" rx="4.5" ry="2.8" fill="#dce2e8"/>
+    <ellipse cx="81" cy="88" rx="4.5" ry="2.8" fill="#dce2e8"/>
+    <ellipse cx="66" cy="86" rx="4.2" ry="2.6" fill="#cfd6de"/>
+    <path d="M64 68 Q 80 65 82 54 Q 77 56 71 63 Z" fill="#c99c57"/>
+    <ellipse cx="82" cy="53" rx="3.8" ry="3.2" fill="#8f6336"/>
+    <ellipse cx="52" cy="68" rx="22" ry="17" fill="#d9ad66"/>
+    <path d="M35 55 Q 20 57 18 70 Q 28 72 38 66 Z" fill="#9c7040"/>
+    <path d="M65 55 Q 78 58 80 70 Q 70 72 60 66 Z" fill="#9c7040"/>
+    <circle cx="42" cy="42" r="15" fill="#ebe3cf"/>
+    <path d="M34 30 L39 23 L43 29 L48 23 L50 30" fill="#ebe3cf"/>
+    <path d="M30 41 Q 18 41 19 49 Q 24 46 31 47 Z" fill="#e6a832"/>
+    <circle cx="37" cy="40" r="3" fill="#241c14"/>
+    <circle cx="37.8" cy="39.2" r="1" fill="#ffffff"/>
+    <circle cx="48" cy="40" r="2.8" fill="#241c14"/>
+    <circle cx="48.8" cy="39.2" r="0.9" fill="#ffffff"/>
+    <ellipse cx="40" cy="84" rx="7" ry="4.5" fill="#c99c57"/>
+    <ellipse cx="60" cy="84" rx="7" ry="4.5" fill="#c99c57"/>
+    <path d="M36 86 L36 83 M40 86 L40 83 M56 86 L56 83 M60 86 L60 83" stroke="#8c6232" stroke-width="1.5" stroke-linecap="round"/>`),
+  // A full griffin on a crag above a treasure road, eagle head and lion body, wings mantled. It guards gold it cannot spend from men who cannot fly.
+  griffin: S(`
+    <path d="M12 90 L28 77 L74 78 L90 90 Z" fill="#736c62"/>
+    <path d="M40 46 L14 14 L8 31 L20 35 L13 45 L35 51 Z" fill="#7d562e"/>
+    <path d="M37 46 L17 20 L13 31 L23 35 L18 43 L35 49 Z" fill="#a87945"/>
+    <path d="M52 46 L78 10 L94 25 L82 32 L90 42 L75 47 L81 54 L58 55 Z" fill="#8f6436"/>
+    <path d="M56 46 L78 17 L88 26 L77 33 L84 41 L71 46 L75 51 L58 52 Z" fill="#c29257"/>
+    <path d="M71 63 Q 88 62 88 46" fill="none" stroke="#c99c57" stroke-width="3.6" stroke-linecap="round"/>
+    <ellipse cx="88" cy="44" rx="4.5" ry="3.5" fill="#7d562e"/>
+    <path d="M38 72 L35 83 M47 73 L47 83 M62 73 L63 83 M71 71 L75 83" stroke="#b88b48" stroke-width="4.8" stroke-linecap="round"/>
+    <path d="M31 84 L39 84 M43 84 L51 84" stroke="#e6a832" stroke-width="2.8" stroke-linecap="round"/>
+    <ellipse cx="55" cy="63" rx="22" ry="14" fill="#d4a55d"/>
+    <path d="M34 61 L28 36 L44 37 L48 61 Z" fill="#ebe3cf"/>
+    <path d="M40 31 L48 21 L45 34 Z M32 30 L38 20 L38 32 Z" fill="#ded5be"/>
+    <ellipse cx="33" cy="34" rx="12" ry="9.5" fill="#f2ead8"/>
+    <path d="M23 32 Q 11 32 13 42 Q 18 38 24 40 Z" fill="#e6a832"/>
+    <path d="M25 30 L33 32" stroke="#6e4c26" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="29" cy="33" r="2.6" fill="#ffd966"/><circle cx="28.5" cy="33" r="1.2" fill="#1e1814"/>
+    <circle cx="28" cy="86" r="3" fill="#ffd966"/><circle cx="35" cy="85" r="2.8" fill="#e8be4a"/><circle cx="42" cy="87" r="2.6" fill="#ffd966"/>`),
+  // A tiny crested serpent no longer than a finger, wearing its crown of gold skin, asleep on a dunghill throne. Hatched from a rooster's egg, crowned at birth, king of almost nothing yet.
+  crownlet: S(`
+    <path d="M12 89 Q 24 58 50 56 Q 76 58 88 89 Z" fill="#6b5038"/>
+    <path d="M22 89 Q 32 64 50 62 Q 68 64 78 89 Z" fill="#7d5e42"/>
+    <path d="M30 74 L24 70 M68 72 L75 68 M44 82 L54 81" stroke="#c9a863" stroke-width="2" stroke-linecap="round"/>
+    <path d="M33 62 Q 33 50 50 50 Q 67 50 67 62 Q 67 70 50 70 Q 33 70 33 62 Z" fill="none" stroke="#4f7539" stroke-width="8.5" stroke-linecap="round"/>
+    <path d="M33 62 Q 33 50 50 50 Q 67 50 67 62 Q 67 70 50 70 Q 33 70 33 62 Z" fill="none" stroke="#6d9c4f" stroke-width="5.2" stroke-linecap="round"/>
+    <ellipse cx="48" cy="54" rx="10.5" ry="7.5" fill="#7db05b"/>
+    <path d="M40 48 L42 38 L46 44 L49 36 L52 44 L56 38 L57 48 Z" fill="#f0c846"/>
+    <circle cx="49" cy="43" r="1.5" fill="#fff2a6"/>
+    <path d="M42 54 Q 44.5 56 47 54 M50 54 Q 52.5 56 55 54" fill="none" stroke="#24301c" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M38 56 L33 58" stroke="#c95b6c" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M27 42 Q 25 36 28 31 M72 44 Q 75 38 72 33" fill="none" stroke="#b5c299" stroke-width="1.8" stroke-linecap="round" opacity="0.65"/>`),
+  // The king of serpents in full: crested, gold-crowned, coils raising dust, every plant withered in a circle around it. Its gaze kills, its breath kills, and its crowing kills.
+  basilisk: S(`
+    <path d="M12 88 Q 10 74 17 70 M15 88 Q 20 78 24 76 M86 88 Q 89 74 82 70 M82 88 Q 78 78 74 76" fill="none" stroke="#7d6748" stroke-width="2.2" stroke-linecap="round"/>
+    <ellipse cx="22" cy="83" rx="9" ry="4.5" fill="#b8aa8c" opacity="0.55"/>
+    <ellipse cx="78" cy="83" rx="9" ry="4.5" fill="#b8aa8c" opacity="0.55"/>
+    <path d="M20 76 Q 20 62 50 62 Q 80 62 80 76 Q 80 87 50 87 Q 20 87 20 76 Z" fill="none" stroke="#3c5e2b" stroke-width="12" stroke-linecap="round"/>
+    <path d="M20 76 Q 20 62 50 62 Q 80 62 80 76 Q 80 87 50 87 Q 20 87 20 76 Z" fill="none" stroke="#5b8740" stroke-width="8" stroke-linecap="round"/>
+    <path d="M30 68 Q 30 56 50 56 Q 70 56 70 68" fill="none" stroke="#4a7034" stroke-width="10" stroke-linecap="round"/>
+    <path d="M30 68 Q 30 56 50 56 Q 70 56 70 68" fill="none" stroke="#6d9c4f" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M48 64 Q 44 45 48 33" fill="none" stroke="#4a7034" stroke-width="12" stroke-linecap="round"/>
+    <path d="M48 64 Q 44 45 48 33" fill="none" stroke="#6d9c4f" stroke-width="8.5" stroke-linecap="round"/>
+    <path d="M44 58 L51 58 M43 50 L50 50 M44 42 L51 42" stroke="#d9c682" stroke-width="2" stroke-linecap="round"/>
+    <path d="M34 25 L37 11 L44 19 L49 8 L54 19 L61 11 L63 25 Z" fill="#e6b832"/>
+    <path d="M38 24 L40 15 L45 21 L49 12 L53 21 L58 15 L59 24 Z" fill="#ffe678"/>
+    <ellipse cx="46" cy="31" rx="14" ry="9.5" fill="#7db05b"/>
+    <path d="M29 33 L42 30 L43 38 L31 39 Z" fill="#639145"/>
+    <path d="M29 36 L19 38 M24 37 L20 41 M24 37 L20 35" stroke="#c95b6c" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M18 33 Q 9 28 11 22 Q 19 22 25 29 Z" fill="#99c255" opacity="0.65"/>
+    <circle cx="42" cy="29" r="3.4" fill="#ffe966"/>
+    <ellipse cx="42" cy="29" rx="1.1" ry="2.6" fill="#1e2418"/>
+    <path d="M56 32 L64 28 L61 36 L67 36 L60 41" fill="#4a7034"/>`),
+  // A man's face on a lion's body, a scorpion's tail full of spines, smiling with three rows of teeth. It has a man's face so it can ask you questions. It asks beautifully, and the tail answers first.
+  manticore: S(`
+    <path d="M44 48 L56 14 L75 20 L66 36 L73 45 L53 54 Z" fill="#6e2c26"/>
+    <path d="M48 48 L58 20 L71 25 L63 36 L68 43 L53 51 Z" fill="#9e453b"/>
+    <path d="M68 64 Q 90 62 90 40 Q 90 22 76 18" fill="none" stroke="#59221d" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M76 18 L66 15 L73 24 Z" fill="#2e1920"/>
+    <path d="M85 52 L94 52 M88 41 L97 39 M86 30 L94 25 M81 22 L86 15" stroke="#ebe1cb" stroke-width="2" stroke-linecap="round"/>
+    <path d="M35 73 L31 89 M44 75 L44 89 M58 75 L59 89 M67 72 L71 89" stroke="#9e4234" stroke-width="5.2" stroke-linecap="round"/>
+    <ellipse cx="51" cy="64" rx="22" ry="14" fill="#b84d3d"/>
+    <circle cx="29" cy="48" r="17" fill="#6b2920"/>
+    <path d="M15 41 L11 47 L16 52 L13 59 L22 61" fill="#6b2920"/>
+    <ellipse cx="29" cy="47" rx="11" ry="12.5" fill="#e6c3a5"/>
+    <path d="M18 42 Q 21 32 29 33 Q 37 32 40 42 Q 35 37 29 38 Q 23 37 18 42 Z" fill="#471d17"/>
+    <path d="M21 41 L27 42.5 M37 41 L31 42.5" stroke="#471d17" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="24.5" cy="44.5" r="2.3" fill="#261d1a"/><circle cx="33.5" cy="44.5" r="2.3" fill="#261d1a"/>
+    <circle cx="25.2" cy="43.8" r="0.8" fill="#ffffff"/><circle cx="34.2" cy="43.8" r="0.8" fill="#ffffff"/>
+    <path d="M29 45 L28 48.5 L30.5 48.5" fill="none" stroke="#b3886b" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M20 51 Q 29 59 38 51 Q 29 49 20 51 Z" fill="#361419"/>
+    <path d="M22 51.5 L24 54.5 L26 51.5 L28 54.5 L30 51.5 L32 54.5 L34 51.5 L36 54.5" fill="#faf5e6"/>
+    <path d="M23 55.5 L25 53.2 L27 55.5 L29 53.2 L31 55.5 L33 53.2 L35 55.5" fill="#e8dec8"/>`),
+  // A lion-bodied sphinx with a woman's face at a crossroads, one paw on the traveller's road, asking. She asks one riddle, and the toll for a wrong answer is everything.
+  sphinx: S(`
+    <path d="M6 88 L94 88 L82 81 L18 81 Z" fill="#b5a68c"/>
+    <path d="M44 48 L66 12 L90 22 L79 38 L88 47 L56 56 Z" fill="#a8844c"/>
+    <path d="M48 48 L67 19 L84 26 L75 38 L81 44 L56 53 Z" fill="#d9b675"/>
+    <path d="M72 70 Q 88 70 89 56" fill="none" stroke="#c29a58" stroke-width="3.6" stroke-linecap="round"/>
+    <ellipse cx="89" cy="54" rx="4" ry="3.2" fill="#7d5d32"/>
+    <ellipse cx="56" cy="70" rx="22" ry="13.5" fill="#d4ad68"/>
+    <path d="M40 76 L21 84 L38 85 Z" fill="#c99f5b"/>
+    <ellipse cx="19" cy="84" rx="5.5" ry="3.2" fill="#d4ad68"/>
+    <path d="M46 77 L44 85 M64 76 L69 85" stroke="#b88e4b" stroke-width="5" stroke-linecap="round"/>
+    <path d="M35 68 L31 44 L48 46 L52 69 Z" fill="#dec085"/>
+    <path d="M27 36 Q 27 17 40 17 Q 53 17 53 36 L57 52 L48 50 L46 39 L34 39 L32 50 L23 52 Z" fill="#2c3e54"/>
+    <path d="M27 29 L53 29 M26 35 L54 35 M25 41 L55 41" stroke="#d9b252" stroke-width="1.8"/>
+    <ellipse cx="40" cy="34" rx="9.5" ry="10.5" fill="#e6c4a1"/>
+    <path d="M31 30 Q 40 25 49 30" fill="none" stroke="#d9b252" stroke-width="2.2"/>
+    <circle cx="40" cy="24" r="2.2" fill="#c99c49"/>
+    <circle cx="36" cy="34" r="2.5" fill="#7d52b8"/>
+    <circle cx="44" cy="34" r="2.5" fill="#7d52b8"/>
+    <circle cx="36" cy="34" r="1.1" fill="#f3ebff"/>
+    <circle cx="44" cy="34" r="1.1" fill="#f3ebff"/>
+    <path d="M37.5 40 Q 40 41.5 42.5 40" fill="none" stroke="#8f674b" stroke-width="1.5" stroke-linecap="round"/>`),
+  // A two-legged baby wyvern with wings too big for it, tripping over its own tail-barbs. Two legs, two wings, one stinging tail, and opinions about all three.
+  winglet: S(`
+    <path d="M40 52 L10 26 L6 52 L18 54 L14 69 L36 64 Z" fill="#2e5942"/>
+    <path d="M38 54 L14 33 L12 50 L21 52 L19 63 L36 60 Z" fill="#5e9c6e"/>
+    <path d="M60 52 L90 26 L94 52 L82 54 L86 69 L64 64 Z" fill="#2e5942"/>
+    <path d="M62 54 L86 33 L88 50 L79 52 L81 63 L64 60 Z" fill="#5e9c6e"/>
+    <path d="M62 72 Q 79 84 62 88 Q 48 90 36 84" fill="none" stroke="#36664c" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M36 84 L25 81 L32 89 Z" fill="#e6b832"/>
+    <ellipse cx="50" cy="67" rx="16" ry="14" fill="#3c7354"/>
+    <ellipse cx="50" cy="71" rx="10.5" ry="9" fill="#d9c682"/>
+    <path d="M42 78 L39 87 M58 78 L61 87" stroke="#2e5942" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M35 88 L43 88 M57 88 L65 88" stroke="#d9c682" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M44 43 L38 32 L47 39 Z M56 43 L62 32 L53 39 Z" fill="#d9c682"/>
+    <ellipse cx="50" cy="48" rx="12" ry="10" fill="#468260"/>
+    <circle cx="44.5" cy="47" r="2.8" fill="#ffd966"/><circle cx="44.5" cy="47" r="1.2" fill="#18241d"/>
+    <circle cx="55.5" cy="47" r="2.8" fill="#ffd966"/><circle cx="55.5" cy="47" r="1.2" fill="#18241d"/>
+    <path d="M46 53 Q 50 56 54 53" fill="none" stroke="#21402e" stroke-width="1.8" stroke-linecap="round"/>`),
+  // A full wyvern in the heraldic manner, wings spread, tail barb in gold. Not a dragon — and it will sting the distinction into anyone who makes it. Four limbs is the whole law.
+  wyvern: S(`
+    <path d="M42 46 L10 10 L5 38 L17 41 L12 58 L38 56 Z" fill="#234a35"/>
+    <path d="M39 47 L14 18 L10 37 L20 40 L17 52 L38 52 Z" fill="#528c62"/>
+    <path d="M58 46 L90 10 L95 38 L83 41 L88 58 L62 56 Z" fill="#234a35"/>
+    <path d="M61 47 L86 18 L90 37 L80 40 L83 52 L62 52 Z" fill="#528c62"/>
+    <path d="M10 10 L6 6 M90 10 L94 6" stroke="#e6c36b" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M58 72 Q 86 78 88 56 Q 89 44 76 46" fill="none" stroke="#2b5940" stroke-width="6.2" stroke-linecap="round"/>
+    <path d="M76 46 L64 41 L71 52 L66 47 Z" fill="#f0c846"/>
+    <ellipse cx="50" cy="64" rx="18" ry="15" fill="#326649"/>
+    <ellipse cx="50" cy="67" rx="11.5" ry="10.5" fill="#e0cd89"/>
+    <path d="M42 75 L37 88 M58 75 L63 88" stroke="#234a35" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M31 89 L42 89 M58 89 L69 89" stroke="#e6c36b" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M45 52 Q 42 36 47 26 L56 30 Q 54 41 55 52 Z" fill="#3b7555"/>
+    <path d="M44 21 L34 10 L47 19 Z M54 21 L64 10 L51 19 Z" fill="#e6c36b"/>
+    <ellipse cx="47" cy="25" rx="12" ry="8.5" fill="#42825e"/>
+    <path d="M32 27 L44 24 L45 31 L34 32 Z" fill="#326649"/>
+    <circle cx="44" cy="23.5" r="2.7" fill="#ffe678"/><circle cx="43.5" cy="23.5" r="1.2" fill="#18241d"/>
+    <path d="M32 30 L26 32" stroke="#c95b6c" stroke-width="1.5" stroke-linecap="round"/>`),
+  // A wingless, two-armed lindworm coiled around a linden tree, watching a prince's procession pass below. A prince in worm's skin, in the oldest telling, waiting on a kiss and a wedding.
+  lindworm: S(`
+    <rect x="44" y="22" width="14" height="68" rx="3" fill="#6b4e38"/>
+    <path d="M44 36 L26 24 M58 34 L76 22" stroke="#6b4e38" stroke-width="4.5" stroke-linecap="round"/>
+    <circle cx="30" cy="18" r="12" fill="#4f7a44"/>
+    <circle cx="51" cy="14" r="14" fill="#5e8f50"/>
+    <circle cx="71" cy="18" r="12" fill="#4f7a44"/>
+    <circle cx="40" cy="22" r="9" fill="#6ba15c"/>
+    <circle cx="62" cy="22" r="9" fill="#6ba15c"/>
+    <path d="M34 84 Q 76 82 74 68 Q 72 56 32 58 Q 22 59 24 72 Q 26 83 68 80" fill="none" stroke="#365c3a" stroke-width="12" stroke-linecap="round"/>
+    <path d="M34 84 Q 76 82 74 68 Q 72 56 32 58 Q 22 59 24 72 Q 26 83 68 80" fill="none" stroke="#538552" stroke-width="8" stroke-linecap="round"/>
+    <path d="M36 60 Q 64 59 71 67 M28 73 Q 52 80 68 79" fill="none" stroke="#d9c682" stroke-width="2.4" stroke-linecap="round" opacity="0.8"/>
+    <path d="M34 57 Q 27 42 36 33" fill="none" stroke="#477547" stroke-width="10" stroke-linecap="round"/>
+    <path d="M32 48 L21 56 M42 49 L49 57" stroke="#3c663d" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M18 56 L24 58 M47 58 L53 56" stroke="#d9c682" stroke-width="2" stroke-linecap="round"/>
+    <path d="M33 27 L36 18 L40 26 L44 19 L46 28 Z" fill="#e6c36b"/>
+    <ellipse cx="38" cy="33" rx="12" ry="8.5" fill="#5e945c" transform="rotate(10 38 33)"/>
+    <path d="M23 34 L34 31 L36 39 L25 40 Z" fill="#477547"/>
+    <circle cx="35" cy="32" r="2.7" fill="#ffd966"/><circle cx="34.5" cy="32" r="1.2" fill="#18241d"/>
+    <path d="M24 38 L18 40" stroke="#c95b6c" stroke-width="1.4" stroke-linecap="round"/>`),
 };
 
 function getSprite(speciesId) {
@@ -15497,9 +22760,9 @@ function listSpriteIds() {
   return Object.keys(SPRITES);
 }
 
+__exports.SPRITES = SPRITES;
 __exports.getSprite = getSprite;
 __exports.listSpriteIds = listSpriteIds;
-__exports.SPRITES = SPRITES;
 
 });
 
@@ -16097,6 +23360,67 @@ const MOVES = {
   'quarry-hurl': { id: 'quarry-hurl', name: 'Quarry Hurl', type: 'Rock', power: 50, accuracy: 90, effect: null },
   'stone-crush': { id: 'stone-crush', name: 'Stone Crush', type: 'Rock', power: 65, accuracy: 85, effect: null },
   'pebble-pelting': { id: 'pebble-pelting', name: 'Pebble Pelt', type: 'Rock', power: 40, accuracy: 95, effect: null },
+  // Full first-country roster moves (Bug, Psychic, Fighting, Electric, Ice, Dragon, signature)
+  'chitin-nip': { id: 'chitin-nip', name: 'Chitin Nip', type: 'Bug', power: 35, accuracy: 100, effect: null },
+  'shoulder-bash': { id: 'shoulder-bash', name: 'Shoulder Bash', type: 'Normal', power: 35, accuracy: 100, effect: null },
+  'web-snare': { id: 'web-snare', name: 'Web Snare', type: 'Bug', power: 0, accuracy: 85, effect: 'paralyze' },
+  'bristle-guard': { id: 'bristle-guard', name: 'Bristle Guard', type: 'Normal', power: 0, accuracy: 100, effect: null },
+  'barb-swarm': { id: 'barb-swarm', name: 'Barb Swarm', type: 'Bug', power: 65, accuracy: 95, effect: null },
+  'feral-maul': { id: 'feral-maul', name: 'Feral Maul', type: 'Normal', power: 65, accuracy: 95, effect: null },
+  'locust-scourge': { id: 'locust-scourge', name: 'Locust Scourge', type: 'Bug', power: 90, accuracy: 90, effect: null },
+  'mind-rend': { id: 'mind-rend', name: 'Mind Rend', type: 'Psychic', power: 90, accuracy: 90, effect: null },
+  'hex-pulse': { id: 'hex-pulse', name: 'Hex Pulse', type: 'Psychic', power: 65, accuracy: 95, effect: null },
+  'glamour-spark': { id: 'glamour-spark', name: 'Glamour Spark', type: 'Psychic', power: 40, accuracy: 100, effect: null },
+  'witch-trance': { id: 'witch-trance', name: 'Witch Trance', type: 'Psychic', power: 0, accuracy: 75, effect: 'sleep' },
+  'savage-howl': { id: 'savage-howl', name: 'Savage Howl', type: 'Normal', power: 0, accuracy: 100, effect: null },
+  'war-charge': { id: 'war-charge', name: 'War Charge', type: 'Normal', power: 85, accuracy: 90, effect: null },
+  'hearth-spark': { id: 'hearth-spark', name: 'Hearth Spark', type: 'Fire', power: 40, accuracy: 100, effect: null },
+  'ash-cloud': { id: 'ash-cloud', name: 'Ash Cloud', type: 'Fire', power: 0, accuracy: 100, effect: null },
+  'cinder-jet': { id: 'cinder-jet', name: 'Cinder Jet', type: 'Fire', power: 65, accuracy: 95, effect: null },
+  'forge-blaze': { id: 'forge-blaze', name: 'Forge Blaze', type: 'Fire', power: 95, accuracy: 90, effect: null },
+  'swift-lunge': { id: 'swift-lunge', name: 'Swift Lunge', type: 'Normal', power: 45, accuracy: 100, effect: null },
+  'iron-grapple': { id: 'iron-grapple', name: 'Iron Grapple', type: 'Fighting', power: 65, accuracy: 95, effect: null },
+  'knuckle-blow': { id: 'knuckle-blow', name: 'Knuckle Blow', type: 'Fighting', power: 40, accuracy: 100, effect: null },
+  'war-stance': { id: 'war-stance', name: 'War Stance', type: 'Fighting', power: 0, accuracy: 100, effect: null },
+  'timber-breaker': { id: 'timber-breaker', name: 'Timber Breaker', type: 'Fighting', power: 90, accuracy: 90, effect: null },
+  'drake-breath': { id: 'drake-breath', name: 'Drake Breath', type: 'Dragon', power: 40, accuracy: 100, effect: null },
+  'wyrm-glare': { id: 'wyrm-glare', name: 'Wyrm Glare', type: 'Dragon', power: 0, accuracy: 85, effect: 'paralyze' },
+  'wyrm-flame': { id: 'wyrm-flame', name: 'Wyrm Flame', type: 'Dragon', power: 65, accuracy: 95, effect: null },
+  'ancient-fire': { id: 'ancient-fire', name: 'Ancient Fire', type: 'Dragon', power: 95, accuracy: 90, effect: null },
+  'venom-nip': { id: 'venom-nip', name: 'Venom Nip', type: 'Poison', power: 35, accuracy: 100, effect: 'poison' },
+  'drowsy-pollen': { id: 'drowsy-pollen', name: 'Drowsy Pollen', type: 'Grass', power: 0, accuracy: 75, effect: 'sleep' },
+  'miasma-cloud': { id: 'miasma-cloud', name: 'Miasma Cloud', type: 'Poison', power: 0, accuracy: 85, effect: 'poison' },
+  'forest-wrath': { id: 'forest-wrath', name: 'Forest Wrath', type: 'Grass', power: 90, accuracy: 90, effect: null },
+  'plague-bite': { id: 'plague-bite', name: 'Plague Bite', type: 'Poison', power: 90, accuracy: 90, effect: 'poison' },
+  'dread-gaze': { id: 'dread-gaze', name: 'Dread Gaze', type: 'Ghost', power: 0, accuracy: 80, effect: 'paralyze' },
+  'hearth-lullaby': { id: 'hearth-lullaby', name: 'Hearth Lullaby', type: 'Normal', power: 0, accuracy: 75, effect: 'sleep' },
+  'winter-wrath': { id: 'winter-wrath', name: 'Winter Wrath', type: 'Ice', power: 95, accuracy: 90, effect: 'freeze' },
+  'hoarfrost-gale': { id: 'hoarfrost-gale', name: 'Hoarfrost Gale', type: 'Ice', power: 65, accuracy: 95, effect: 'freeze' },
+  'black-rime': { id: 'black-rime', name: 'Black Rime', type: 'Ice', power: 0, accuracy: 75, effect: 'freeze' },
+  'soul-toll': { id: 'soul-toll', name: 'Soul Toll', type: 'Ghost', power: 90, accuracy: 90, effect: null },
+  'dread-wail': { id: 'dread-wail', name: 'Dread Wail', type: 'Ghost', power: 65, accuracy: 95, effect: null },
+  'talon-rake': { id: 'talon-rake', name: 'Talon Rake', type: 'Flying', power: 40, accuracy: 100, effect: null },
+  'shrill-screech': { id: 'shrill-screech', name: 'Shrill Screech', type: 'Flying', power: 0, accuracy: 100, effect: null },
+  'gale-dive': { id: 'gale-dive', name: 'Gale Dive', type: 'Flying', power: 65, accuracy: 95, effect: null },
+  'tempest-swoop': { id: 'tempest-swoop', name: 'Tempest Swoop', type: 'Flying', power: 90, accuracy: 90, effect: null },
+  'mire-clod': { id: 'mire-clod', name: 'Mire Clod', type: 'Ground', power: 40, accuracy: 100, effect: null },
+  'tusk-furrow': { id: 'tusk-furrow', name: 'Tusk Furrow', type: 'Ground', power: 65, accuracy: 95, effect: null },
+  'earth-rend': { id: 'earth-rend', name: 'Earth Rend', type: 'Ground', power: 95, accuracy: 90, effect: null },
+  'ink-sneeze': { id: 'ink-sneeze', name: 'Ink Sneeze', type: 'Water', power: 0, accuracy: 100, effect: null },
+  'river-mist': { id: 'river-mist', name: 'River Mist', type: 'Water', power: 0, accuracy: 100, effect: null },
+  'brook-jet': { id: 'brook-jet', name: 'Brook Jet', type: 'Water', power: 40, accuracy: 100, effect: null },
+  'abyssal-tide': { id: 'abyssal-tide', name: 'Abyssal Tide', type: 'Water', power: 95, accuracy: 90, effect: null },
+  'chill-surge': { id: 'chill-surge', name: 'Chill Surge', type: 'Water', power: 65, accuracy: 95, effect: 'freeze' },
+  'lid-snap': { id: 'lid-snap', name: 'Lid Snap', type: 'Normal', power: 30, accuracy: 100, effect: null },
+  'pebble-cast': { id: 'pebble-cast', name: 'Pebble Cast', type: 'Rock', power: 45, accuracy: 95, effect: null },
+  'stone-brace': { id: 'stone-brace', name: 'Stone Brace', type: 'Rock', power: 0, accuracy: 100, effect: null },
+  'quarry-crush': { id: 'quarry-crush', name: 'Quarry Crush', type: 'Rock', power: 70, accuracy: 90, effect: null },
+  'bastion-fall': { id: 'bastion-fall', name: 'Bastion Fall', type: 'Rock', power: 95, accuracy: 85, effect: null },
+  'bowl-flop': { id: 'bowl-flop', name: 'Bowl Flop', type: 'Normal', power: 0, accuracy: 100, effect: null },
+  'belly-slam': { id: 'belly-slam', name: 'Belly Slam', type: 'Normal', power: 85, accuracy: 95, effect: null },
+  'storm-brand': { id: 'storm-brand', name: 'Storm Brand', type: 'Electric', power: 90, accuracy: 90, effect: 'paralyze' },
+  'fen-bolt': { id: 'fen-bolt', name: 'Fen Bolt', type: 'Electric', power: 65, accuracy: 95, effect: 'paralyze' },
+  'frost-shard': { id: 'frost-shard', name: 'Frost Shard', type: 'Ice', power: 40, accuracy: 100, effect: 'freeze' },
 };
 
 const SLICE_SPECIES = {
@@ -16552,6 +23876,1226 @@ const SLICE_SPECIES = {
     baseStats: { hp: 62, atk: 64, def: 72, spd: 58 },
     moves: ['pebble-pelting', 'wing-gust', 'quarry-hurl', 'stone-crush'],
     description: 'A stone watcher from the cathedral roofs, patient as the rain it channels, who steps down only when the town below is threatened.',
+  },
+
+  // Full first-country roster expansion (Z2-Z12 + Wardens 1-8, Court of Four, High Tamer)
+  'moth-grub': {
+    id: 'moth-grub',
+    name: 'Moth Grub',
+    stage: 'base',
+    line: 'The Omen',
+    evolvesFrom: null,
+    evolvesTo: 'pale-cocoon',
+    evolveLevel: 15,
+    types: ['Bug'],
+    catchRate: 255,
+    baseStats: { hp: 40, atk: 34, def: 38, spd: 36, spc: 44 },
+    moves: ['chitin-nip', 'shoulder-bash', 'web-snare', 'bristle-guard'],
+    description: 'A fat, harmless grub who dreams of wings and wakes before every disaster in the parish.',
+  },
+  'pale-cocoon': {
+    id: 'pale-cocoon',
+    name: 'Pale Cocoon',
+    stage: 'mid',
+    line: 'The Omen',
+    evolvesFrom: 'moth-grub',
+    evolvesTo: 'mothman',
+    evolveLevel: 45,
+    types: ['Bug'],
+    catchRate: 120,
+    baseStats: { hp: 56, atk: 44, def: 62, spd: 46, spc: 68 },
+    moves: ['barb-swarm', 'chitin-nip', 'web-snare', 'feral-maul'],
+    description: 'A still, pale cocoon. Inside, something is rearranging itself around a pair of red eyes.',
+  },
+  'mothman': {
+    id: 'mothman',
+    name: 'Mothman',
+    stage: 'final',
+    line: 'The Omen',
+    evolvesFrom: 'pale-cocoon',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Bug', 'Psychic'],
+    catchRate: 45,
+    baseStats: { hp: 78, atk: 68, def: 70, spd: 102, spc: 104 },
+    moves: ['locust-scourge', 'mind-rend', 'web-snare', 'hex-pulse'],
+    description: 'The omen himself: red eyes in the dark before disaster, gone before anyone can ask what he saw.',
+  },
+  'fox-cub': {
+    id: 'fox-cub',
+    name: 'Fox Cub',
+    stage: 'base',
+    line: 'The Nine Tails',
+    evolvesFrom: null,
+    evolvesTo: 'three-tail-fox',
+    evolveLevel: 15,
+    types: ['Psychic'],
+    catchRate: 180,
+    baseStats: { hp: 42, atk: 44, def: 40, spd: 68, spc: 62 },
+    moves: ['glamour-spark', 'shoulder-bash', 'witch-trance', 'savage-howl'],
+    description: 'A bright fox cub with one tail and a hundred small illusions it has not yet learned to control.',
+  },
+  'three-tail-fox': {
+    id: 'three-tail-fox',
+    name: 'Three-Tail Fox',
+    stage: 'mid',
+    line: 'The Nine Tails',
+    evolvesFrom: 'fox-cub',
+    evolvesTo: 'nine-tailed-kitsune',
+    evolveLevel: 45,
+    types: ['Psychic'],
+    catchRate: 90,
+    baseStats: { hp: 60, atk: 60, def: 58, spd: 86, spc: 82 },
+    moves: ['hex-pulse', 'glamour-spark', 'witch-trance', 'feral-maul'],
+    description: 'Three tails now, and its tricks have stopped being funny to the villages it haunts.',
+  },
+  'nine-tailed-kitsune': {
+    id: 'nine-tailed-kitsune',
+    name: 'Nine-Tailed Kitsune',
+    stage: 'final',
+    line: 'The Nine Tails',
+    evolvesFrom: 'three-tail-fox',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Psychic'],
+    catchRate: 45,
+    baseStats: { hp: 82, atk: 76, def: 76, spd: 104, spc: 110 },
+    moves: ['mind-rend', 'hex-pulse', 'witch-trance', 'war-charge'],
+    description: 'The nine-tailed fox of Japanese lore: illusionist, trickster, and very, very old.',
+  },
+  'whelp': {
+    id: 'whelp',
+    name: 'Whelp',
+    stage: 'base',
+    line: 'The Gate Hound',
+    evolvesFrom: null,
+    evolvesTo: 'two-headed-hound',
+    evolveLevel: 15,
+    types: ['Fire'],
+    catchRate: 170,
+    baseStats: { hp: 46, atk: 58, def: 44, spd: 62, spc: 54 },
+    moves: ['hearth-spark', 'shoulder-bash', 'ash-cloud', 'savage-howl'],
+    description: 'A sooty hound pup with one head, warm paws, and a growl like a struck match.',
+  },
+  'two-headed-hound': {
+    id: 'two-headed-hound',
+    name: 'Two-Headed Hound',
+    stage: 'mid',
+    line: 'The Gate Hound',
+    evolvesFrom: 'whelp',
+    evolvesTo: 'cerberus',
+    evolveLevel: 45,
+    types: ['Fire'],
+    catchRate: 85,
+    baseStats: { hp: 66, atk: 82, def: 62, spd: 80, spc: 76 },
+    moves: ['cinder-jet', 'hearth-spark', 'ash-cloud', 'feral-maul'],
+    description: 'Two heads, two tempers, one body; it guards whatever it is standing in front of, gate or not.',
+  },
+  'cerberus': {
+    id: 'cerberus',
+    name: 'Cerberus',
+    stage: 'final',
+    line: 'The Gate Hound',
+    evolvesFrom: 'two-headed-hound',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fire'],
+    catchRate: 45,
+    baseStats: { hp: 90, atk: 108, def: 82, spd: 96, spc: 98 },
+    moves: ['forge-blaze', 'cinder-jet', 'ash-cloud', 'war-charge'],
+    description: 'The three-headed hound who guards the gate of the dead, and lets nothing past in either direction.',
+  },
+  'timber-cub': {
+    id: 'timber-cub',
+    name: 'Timber Cub',
+    stage: 'base',
+    line: 'The Wild Man',
+    evolvesFrom: null,
+    evolvesTo: 'woods-ape',
+    evolveLevel: 15,
+    types: ['Normal'],
+    catchRate: 180,
+    baseStats: { hp: 52, atk: 64, def: 48, spd: 48, spc: 34 },
+    moves: ['shoulder-bash', 'savage-howl', 'bristle-guard', 'swift-lunge'],
+    description: 'A shaggy cub who walks upright when he thinks nobody is watching, and on all fours when they are.',
+  },
+  'woods-ape': {
+    id: 'woods-ape',
+    name: 'Woods Ape',
+    stage: 'mid',
+    line: 'The Wild Man',
+    evolvesFrom: 'timber-cub',
+    evolvesTo: 'sasquatch',
+    evolveLevel: 45,
+    types: ['Fighting'],
+    catchRate: 90,
+    baseStats: { hp: 74, atk: 88, def: 68, spd: 66, spc: 48 },
+    moves: ['iron-grapple', 'knuckle-blow', 'war-stance', 'feral-maul'],
+    description: 'A great ape of the deep timber, strong enough to uproot the trees he hides behind.',
+  },
+  'sasquatch': {
+    id: 'sasquatch',
+    name: 'Sasquatch',
+    stage: 'final',
+    line: 'The Wild Man',
+    evolvesFrom: 'woods-ape',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fighting'],
+    catchRate: 45,
+    baseStats: { hp: 102, atk: 112, def: 88, spd: 78, spc: 62 },
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+    description: 'The wild man of the North American woods, seen a thousand times and caught, before you, never.',
+  },
+  'wyrmling': {
+    id: 'wyrmling',
+    name: 'Wyrmling',
+    stage: 'base',
+    line: 'The True Dragon',
+    evolvesFrom: null,
+    evolvesTo: 'drake',
+    evolveLevel: 15,
+    types: ['Dragon'],
+    catchRate: 75,
+    baseStats: { hp: 52, atk: 64, def: 52, spd: 58, spc: 64 },
+    moves: ['drake-breath', 'shoulder-bash', 'wyrm-glare', 'savage-howl'],
+    description: 'A wingless dragonet, all appetite and smoke, small enough to be underestimated exactly once.',
+  },
+  'drake': {
+    id: 'drake',
+    name: 'Drake',
+    stage: 'mid',
+    line: 'The True Dragon',
+    evolvesFrom: 'wyrmling',
+    evolvesTo: 'dragon',
+    evolveLevel: 45,
+    types: ['Dragon'],
+    catchRate: 45,
+    baseStats: { hp: 74, atk: 86, def: 74, spd: 78, spc: 86 },
+    moves: ['wyrm-flame', 'drake-breath', 'wyrm-glare', 'feral-maul'],
+    description: 'A young drake, wings grown, fire coming in; it has started, in a small way, to hoard.',
+  },
+  'dragon': {
+    id: 'dragon',
+    name: 'Dragon',
+    stage: 'final',
+    line: 'The True Dragon',
+    evolvesFrom: 'drake',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Dragon'],
+    catchRate: 25,
+    baseStats: { hp: 104, atk: 116, def: 96, spd: 92, spc: 112 },
+    moves: ['ancient-fire', 'wyrm-flame', 'wyrm-glare', 'war-charge'],
+    description: 'The true dragon of the stories: old, winged, fire-hearted, and rich beyond the dreams of kings.',
+  },
+  'mandrake-sprout': {
+    id: 'mandrake-sprout',
+    name: 'Mandrake Sprout',
+    stage: 'base',
+    line: 'The Root That Screams',
+    evolvesFrom: null,
+    evolvesTo: 'mandrake',
+    evolveLevel: 15,
+    types: ['Grass', 'Poison'],
+    catchRate: 200,
+    baseStats: { hp: 46, atk: 48, def: 46, spd: 42, spc: 64 },
+    moves: ['briar-lash', 'venom-nip', 'drowsy-pollen', 'miasma-cloud'],
+    description: 'A leafy sprout with a root shaped almost like a man. It whimpers when the soil is disturbed.',
+  },
+  'mandrake': {
+    id: 'mandrake',
+    name: 'Mandrake',
+    stage: 'final',
+    line: 'The Root That Screams',
+    evolvesFrom: 'mandrake-sprout',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Grass', 'Poison'],
+    catchRate: 75,
+    baseStats: { hp: 76, atk: 76, def: 72, spd: 66, spc: 94 },
+    moves: ['forest-wrath', 'plague-bite', 'drowsy-pollen', 'blight-fang'],
+    description: 'The screaming root of folklore. Pull it from the earth bare-handed and its cry is the last thing you hear.',
+  },
+  'wispling': {
+    id: 'wispling',
+    name: 'Wispling',
+    stage: 'base',
+    line: 'The Wisp',
+    evolvesFrom: null,
+    evolvesTo: 'will-o-the-wisp',
+    evolveLevel: 15,
+    types: ['Ghost'],
+    catchRate: 150,
+    baseStats: { hp: 36, atk: 38, def: 36, spd: 64, spc: 68 },
+    moves: ['grave-chill', 'shoulder-bash', 'dread-gaze', 'hearth-lullaby'],
+    description: 'A small wandering wisp of a ghost, more lost than frightening, drifting toward graveyards like a moth to a lamp.',
+  },
+  'hellhound': {
+    id: 'hellhound',
+    name: 'Hellhound',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fire'],
+    catchRate: 65,
+    baseStats: { hp: 76, atk: 92, def: 70, spd: 96, spc: 82 },
+    moves: ['forge-blaze', 'cinder-jet', 'ash-cloud', 'war-charge'],
+    description: 'The black dog of ill omen, seen on lonely roads before a death in the parish; its eyes are coals and it does not bark.',
+  },
+  'yeti': {
+    id: 'yeti',
+    name: 'Yeti',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ice'],
+    catchRate: 55,
+    baseStats: { hp: 96, atk: 102, def: 84, spd: 72, spc: 80 },
+    moves: ['winter-wrath', 'hoarfrost-gale', 'black-rime', 'war-charge'],
+    description: 'The wild man of the high snows, who leaves footprints bigger than a sledge and is gone before the wind covers them.',
+  },
+  'banshee': {
+    id: 'banshee',
+    name: 'Banshee',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ghost'],
+    catchRate: 55,
+    baseStats: { hp: 72, atk: 64, def: 66, spd: 100, spc: 108 },
+    moves: ['soul-toll', 'dread-wail', 'dread-gaze', 'war-charge'],
+    description: 'The keening woman of Irish lore, whose cry is heard in the night before a death in the family she follows.',
+  },
+  'wendigo': {
+    id: 'wendigo',
+    name: 'Wendigo',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ice', 'Ghost'],
+    catchRate: 45,
+    baseStats: { hp: 92, atk: 106, def: 78, spd: 94, spc: 92 },
+    moves: ['winter-wrath', 'soul-toll', 'black-rime', 'dread-wail'],
+    description: 'The hunger spirit of the northern woods: it ate and ate through the long winter and was never, ever filled.',
+  },
+  'fledgling-vampire': {
+    id: 'fledgling-vampire',
+    name: 'Fledgling Vampire',
+    stage: 'base',
+    line: 'The Vampire',
+    evolvesFrom: null,
+    evolvesTo: 'vampire',
+    evolveLevel: 15,
+    types: ['Ghost', 'Flying'],
+    catchRate: 170,
+    baseStats: { hp: 48, atk: 56, def: 44, spd: 58, spc: 48 },
+    moves: ['grave-chill', 'talon-rake', 'dread-gaze', 'shrill-screech'],
+    description: 'A fresh corpse that got up wrong. Grave-dirt still under its nails, confused, clumsy, feeding the way a drowning man grabs — messy and desperate. It doesn\'t know what it is yet.',
+  },
+  'vampire': {
+    id: 'vampire',
+    name: 'Vampire',
+    stage: 'mid',
+    line: 'The Vampire',
+    evolvesFrom: 'fledgling-vampire',
+    evolvesTo: 'master-vampire',
+    evolveLevel: 45,
+    types: ['Ghost', 'Flying'],
+    catchRate: 80,
+    baseStats: { hp: 74, atk: 84, def: 68, spd: 78, spc: 72 },
+    moves: ['dread-wail', 'gale-dive', 'dread-gaze', 'shrill-screech'],
+    description: 'The Slavic original, not the count in the cape: a body bloated and dark with other people\'s blood, face more corpse than man, strong the way a swollen river is strong.',
+  },
+  'master-vampire': {
+    id: 'master-vampire',
+    name: 'Master Vampire',
+    stage: 'final',
+    line: 'The Vampire',
+    evolvesFrom: 'vampire',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ghost', 'Flying'],
+    catchRate: 40,
+    baseStats: { hp: 96, atk: 108, def: 84, spd: 102, spc: 94 },
+    moves: ['soul-toll', 'tempest-swoop', 'dread-gaze', 'gale-dive'],
+    description: 'Centuries in, the human shape is nearly gone: limbs too long, skin stretched into wings, face gone bat. Power, in this line, costs you your face.',
+  },
+  'gravegnaw': {
+    id: 'gravegnaw',
+    name: 'Gravegnaw',
+    stage: 'base',
+    line: 'The Ghoul',
+    evolvesFrom: null,
+    evolvesTo: 'ghoul',
+    evolveLevel: 15,
+    types: ['Ghost', 'Ground'],
+    catchRate: 175,
+    baseStats: { hp: 50, atk: 62, def: 50, spd: 52, spc: 38 },
+    moves: ['grave-chill', 'mire-clod', 'dread-gaze', 'bristle-guard'],
+    description: 'A hyena-backed pup-thing that lives in graveyards and eats what the ground gives up. All jaw and patience.',
+  },
+  'ghoul': {
+    id: 'ghoul',
+    name: 'Ghoul',
+    stage: 'mid',
+    line: 'The Ghoul',
+    evolvesFrom: 'gravegnaw',
+    evolvesTo: 'elder-ghoul',
+    evolveLevel: 45,
+    types: ['Ghost', 'Ground'],
+    catchRate: 85,
+    baseStats: { hp: 74, atk: 88, def: 72, spd: 72, spc: 58 },
+    moves: ['dread-wail', 'tusk-furrow', 'dread-gaze', 'bristle-guard'],
+    description: 'From Arabic lore, the desert and graveyard corpse-eater: hunched, long-armed, jaw that unhinges, and it can mimic a human voice — badly. Just well enough. It calls your name from between the stones in a voice that\'s almost your mother\'s.',
+  },
+  'elder-ghoul': {
+    id: 'elder-ghoul',
+    name: 'Elder Ghoul',
+    stage: 'final',
+    line: 'The Ghoul',
+    evolvesFrom: 'ghoul',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ghost', 'Ground'],
+    catchRate: 40,
+    baseStats: { hp: 98, atk: 112, def: 92, spd: 86, spc: 84 },
+    moves: ['soul-toll', 'earth-rend', 'dread-gaze', 'tusk-furrow'],
+    description: 'One that has eaten the dead for a hundred years and remembers them. The mimicry is perfect now. It speaks in the voices of everyone it has ever eaten, and it is always, always hungry — the dead were never enough.',
+  },
+  'bonepicker': {
+    id: 'bonepicker',
+    name: 'Bonepicker',
+    stage: 'base',
+    line: 'The Necromancer',
+    evolvesFrom: null,
+    evolvesTo: 'necromancer',
+    evolveLevel: 15,
+    types: ['Ghost', 'Psychic'],
+    catchRate: 210,
+    baseStats: { hp: 34, atk: 36, def: 34, spd: 54, spc: 56 },
+    moves: ['grave-chill', 'glamour-spark', 'dread-gaze', 'witch-trance'],
+    description: 'A stooped, scrawny grave-vermin that collects bones the way a magpie collects string. Barely a threat. Barely anything.',
+  },
+  'necromancer': {
+    id: 'necromancer',
+    name: 'Necromancer',
+    stage: 'mid',
+    line: 'The Necromancer',
+    evolvesFrom: 'bonepicker',
+    evolvesTo: 'lich',
+    evolveLevel: 45,
+    types: ['Ghost', 'Psychic'],
+    catchRate: 85,
+    baseStats: { hp: 60, atk: 54, def: 58, spd: 74, spc: 94 },
+    moves: ['dread-wail', 'hex-pulse', 'dread-gaze', 'witch-trance'],
+    description: 'It learned what the bones were FOR. Human-shaped, but wrong the way a coat on a fencepost is wrong: grey, dried out, eyes gone the color of old milk. Every spell it learns costs it something warm.',
+  },
+  'lich': {
+    id: 'lich',
+    name: 'Lich',
+    stage: 'final',
+    line: 'The Necromancer',
+    evolvesFrom: 'necromancer',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ghost', 'Psychic'],
+    catchRate: 35,
+    baseStats: { hp: 88, atk: 70, def: 86, spd: 90, spc: 124 },
+    moves: ['soul-toll', 'mind-rend', 'dread-gaze', 'hex-pulse'],
+    description: 'The trade finished: a withered corpse in rotted finery whose soul lives in a sealed reliquary jar it hides and guards. Break the body and it pours itself back out of the jar. Tamers whisper that\'s why it fears the Seals — it knows what it is to be a soul in a container, kept by somebody else\'s hand.',
+  },
+  'revenant': {
+    id: 'revenant',
+    name: 'Revenant',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ghost'],
+    catchRate: 60,
+    baseStats: { hp: 92, atk: 96, def: 86, spd: 72, spc: 80 },
+    moves: ['soul-toll', 'dread-wail', 'dread-gaze', 'war-charge'],
+    description: 'Does not evolve; the dead don\'t grow. A corpse that walked back for ONE unfinished thing — a debt, a betrayal, a name it never got to say. It goes straight to the person it\'s owed, and when the account is settled, it lies back down. Until then, nothing stops it for long.',
+  },
+  'driblet': {
+    id: 'driblet',
+    name: 'Driblet',
+    stage: 'base',
+    line: 'The Bucket',
+    evolvesFrom: null,
+    evolvesTo: 'kraken',
+    evolveLevel: 15,
+    types: ['Water'],
+    catchRate: 255,
+    baseStats: { hp: 26, atk: 16, def: 32, spd: 46, spc: 24 },
+    moves: ['ink-sneeze', 'river-mist', 'bristle-guard', 'brook-jet'],
+    description: 'A baby kraken the size of a teacup that cannot live out of water, so its tamer carries it in a bucket. Its only move is an ink sneeze. The game knows it\'s useless, and says so.',
+  },
+  'kraken': {
+    id: 'kraken',
+    name: 'Kraken',
+    stage: 'final',
+    line: 'The Bucket',
+    evolvesFrom: 'driblet',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Water'],
+    catchRate: 35,
+    baseStats: { hp: 102, atk: 110, def: 90, spd: 76, spc: 104 },
+    moves: ['abyssal-tide', 'chill-surge', 'river-mist', 'war-charge'],
+    description: 'The biggest thing in the sea, the ship-killer, the reason sailors pray. From bucket to leviathan in one evolution; the widest gap in the game.',
+  },
+  'soot': {
+    id: 'soot',
+    name: 'Soot',
+    stage: 'base',
+    line: 'The Kitten',
+    evolvesFrom: null,
+    evolvesTo: 'cait-sith',
+    evolveLevel: 15,
+    types: ['Normal'],
+    catchRate: 180,
+    baseStats: { hp: 44, atk: 42, def: 40, spd: 64, spc: 54 },
+    moves: ['shoulder-bash', 'savage-howl', 'bristle-guard', 'swift-lunge'],
+    description: 'A tiny black kitten with one white spot on its chest, which falls asleep in the middle of battles. The white spot is the tell.',
+  },
+  'cait-sith': {
+    id: 'cait-sith',
+    name: 'Cait Sìth',
+    stage: 'final',
+    line: 'The Kitten',
+    evolvesFrom: 'soot',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ghost', 'Psychic'],
+    catchRate: 60,
+    baseStats: { hp: 78, atk: 72, def: 68, spd: 94, spc: 98 },
+    moves: ['soul-toll', 'mind-rend', 'dread-gaze', 'hex-pulse'],
+    description: 'The fairy cat of Celtic lore, grown to the size of a hound, walking upright at crossroads, who steals the souls of the freshly dead before heaven or hell can claim them. The spot stays through the evolution. It was never just a kitten.',
+  },
+  'latchling': {
+    id: 'latchling',
+    name: 'Latchling',
+    stage: 'base',
+    line: 'The Mimic',
+    evolvesFrom: null,
+    evolvesTo: 'mimic',
+    evolveLevel: 15,
+    types: ['Normal'],
+    catchRate: 200,
+    baseStats: { hp: 42, atk: 30, def: 58, spd: 18, spc: 26 },
+    moves: ['lid-snap', 'bristle-guard', 'savage-howl', 'shoulder-bash'],
+    description: 'A plain old storage chest that sat somewhere a hundred years and woke up hungry. As a fighter it\'s furniture: it can\'t chase anything, it just sits, and snaps at fingers that come too close. Useless.',
+  },
+  'mimic': {
+    id: 'mimic',
+    name: 'Mimic',
+    stage: 'mid',
+    line: 'The Mimic',
+    evolvesFrom: 'latchling',
+    evolvesTo: 'the-hoard',
+    evolveLevel: 45,
+    types: ['Normal'],
+    catchRate: 90,
+    baseStats: { hp: 72, atk: 84, def: 82, spd: 54, spc: 58 },
+    moves: ['feral-maul', 'shoulder-bash', 'savage-howl', 'swift-lunge'],
+    description: 'The classic: the lid splits into a mouth full of teeth, a tongue like a rug, little legs under the box. It has learned the great secret of its kind — everything alive eventually tries to open it.',
+  },
+  'the-hoard': {
+    id: 'the-hoard',
+    name: 'The Hoard',
+    stage: 'final',
+    line: 'The Mimic',
+    evolvesFrom: 'mimic',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Normal'],
+    catchRate: 35,
+    baseStats: { hp: 110, atk: 108, def: 112, spd: 62, spc: 82 },
+    moves: ['war-charge', 'feral-maul', 'savage-howl', 'swift-lunge'],
+    description: 'A mimic grown to the size of a strongroom. It doesn\'t snap at fingers anymore; it swallows men whole, and its stomach is a vault where the gear of everyone it ever ate is still stacked in the dark. Tamers don\'t fight it for treasure. They fight it for the inventory.',
+  },
+  'wolf-pup': {
+    id: 'wolf-pup',
+    name: 'Wolf Pup',
+    stage: 'base',
+    line: 'The Marquis',
+    evolvesFrom: null,
+    evolvesTo: 'wolf',
+    evolveLevel: 15,
+    types: ['Fire'],
+    catchRate: 150,
+    baseStats: { hp: 48, atk: 58, def: 44, spd: 64, spc: 50 },
+    moves: ['hearth-spark', 'shoulder-bash', 'ash-cloud', 'savage-howl'],
+    description: 'A gangly wolf pup with ember flecks in its fur, all appetite and ankles, howling at a moon too big for the frame. Somewhere under the fur is a marquis of hell; today there is only the howling.',
+  },
+  'wolf': {
+    id: 'wolf',
+    name: 'Wolf',
+    stage: 'mid',
+    line: 'The Marquis',
+    evolvesFrom: 'wolf-pup',
+    evolvesTo: 'marchosias',
+    evolveLevel: 45,
+    types: ['Fire'],
+    catchRate: 75,
+    baseStats: { hp: 70, atk: 84, def: 66, spd: 86, spc: 72 },
+    moves: ['cinder-jet', 'hearth-spark', 'ash-cloud', 'feral-maul'],
+    description: 'A great grey wolf on a ridge, breath smoking, small griffin wings folded tight as secrets against its back. The wings came in before the fire did. He practices in private, where the pack can\'t see him hope.',
+  },
+  'marchosias': {
+    id: 'marchosias',
+    name: 'Marchosias',
+    stage: 'final',
+    line: 'The Marquis',
+    evolvesFrom: 'wolf',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fire', 'Flying'],
+    catchRate: 35,
+    baseStats: { hp: 92, atk: 108, def: 84, spd: 102, spc: 98 },
+    moves: ['forge-blaze', 'tempest-swoop', 'ash-cloud', 'gale-dive'],
+    description: 'The marquis: griffin wings, serpent tail, fire in his breath — and in the lore, a demon who hopes to be forgiven and go home after twelve hundred years. Solid, loyal, strong. The demon who wants to be good.',
+  },
+  'clank': {
+    id: 'clank',
+    name: 'Clank',
+    stage: 'base',
+    line: 'The Armor',
+    evolvesFrom: null,
+    evolvesTo: 'suit-of-armor',
+    evolveLevel: 15,
+    types: ['Ghost', 'Rock'],
+    catchRate: 190,
+    baseStats: { hp: 40, atk: 54, def: 76, spd: 26, spc: 44 },
+    moves: ['grave-chill', 'pebble-cast', 'dread-gaze', 'stone-brace'],
+    description: 'A dented old breastplate and helmet that wobbles around under its own power and falls over getting up — there is nobody inside it, there never was, and it hasn\'t noticed.',
+  },
+  'suit-of-armor': {
+    id: 'suit-of-armor',
+    name: 'Suit of Armor',
+    stage: 'mid',
+    line: 'The Armor',
+    evolvesFrom: 'clank',
+    evolvesTo: 'the-kingsguard',
+    evolveLevel: 45,
+    types: ['Ghost', 'Rock'],
+    catchRate: 95,
+    baseStats: { hp: 62, atk: 76, def: 98, spd: 40, spc: 64 },
+    moves: ['dread-wail', 'quarry-crush', 'dread-gaze', 'stone-brace'],
+    description: 'The full suit, standing at its post, saluting visitors a century dead.',
+  },
+  'the-kingsguard': {
+    id: 'the-kingsguard',
+    name: 'The Kingsguard',
+    stage: 'final',
+    line: 'The Armor',
+    evolvesFrom: 'suit-of-armor',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ghost', 'Rock'],
+    catchRate: 45,
+    baseStats: { hp: 86, atk: 102, def: 126, spd: 54, spc: 86 },
+    moves: ['soul-toll', 'bastion-fall', 'dread-gaze', 'quarry-crush'],
+    description: 'The armor of a king\'s guard-captain, still defending a throne room that is now a ruin and sheep pasture. It cannot be told the king is dead. It will hold the door against an army, politely, forever.',
+  },
+  'flutterbook': {
+    id: 'flutterbook',
+    name: 'Flutterbook',
+    stage: 'base',
+    line: 'The Book',
+    evolvesFrom: null,
+    evolvesTo: 'grimoire',
+    evolveLevel: 15,
+    types: ['Psychic', 'Ghost'],
+    catchRate: 175,
+    baseStats: { hp: 40, atk: 34, def: 42, spd: 66, spc: 68 },
+    moves: ['glamour-spark', 'grave-chill', 'witch-trance', 'dread-gaze'],
+    description: 'A little book that flies by flapping its covers, bashes into windows like a moth, and cannot be read because it will not sit still.',
+  },
+  'grimoire': {
+    id: 'grimoire',
+    name: 'Grimoire',
+    stage: 'mid',
+    line: 'The Book',
+    evolvesFrom: 'flutterbook',
+    evolvesTo: 'the-book-of-names',
+    evolveLevel: 45,
+    types: ['Psychic', 'Ghost'],
+    catchRate: 85,
+    baseStats: { hp: 62, atk: 48, def: 68, spd: 76, spc: 94 },
+    moves: ['hex-pulse', 'dread-wail', 'witch-trance', 'dread-gaze'],
+    description: 'Heavy, chained shut, and whispering; it reads its reader back.',
+  },
+  'the-book-of-names': {
+    id: 'the-book-of-names',
+    name: 'The Book of Names',
+    stage: 'final',
+    line: 'The Book',
+    evolvesFrom: 'grimoire',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Psychic', 'Ghost'],
+    catchRate: 40,
+    baseStats: { hp: 86, atk: 64, def: 90, spd: 94, spc: 122 },
+    moves: ['mind-rend', 'soul-toll', 'witch-trance', 'dread-wail'],
+    description: 'Every tamer who ever lived is written in it, in order, and the last pages are still wet. What it does to a name written in anger, the stories refuse to say twice.',
+  },
+  'nail': {
+    id: 'nail',
+    name: 'Nail',
+    stage: 'base',
+    line: 'The Sword',
+    evolvesFrom: null,
+    evolvesTo: 'warbrand',
+    evolveLevel: 15,
+    types: ['Fighting'],
+    catchRate: 180,
+    baseStats: { hp: 42, atk: 66, def: 54, spd: 58, spc: 34 },
+    moves: ['knuckle-blow', 'shoulder-bash', 'war-stance', 'bristle-guard'],
+    description: 'A stubby little dagger that hops point-first where it wants to go and is mostly a tripping hazard.',
+  },
+  'warbrand': {
+    id: 'warbrand',
+    name: 'Warbrand',
+    stage: 'mid',
+    line: 'The Sword',
+    evolvesFrom: 'nail',
+    evolvesTo: 'the-kings-answer',
+    evolveLevel: 45,
+    types: ['Fighting'],
+    catchRate: 85,
+    baseStats: { hp: 64, atk: 92, def: 74, spd: 78, spc: 50 },
+    moves: ['iron-grapple', 'knuckle-blow', 'war-stance', 'feral-maul'],
+    description: 'A longsword that has been in wars and hums at the start of a fight like it remembers them fondly.',
+  },
+  'the-kings-answer': {
+    id: 'the-kings-answer',
+    name: 'The King\'s Answer',
+    stage: 'final',
+    line: 'The Sword',
+    evolvesFrom: 'warbrand',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fighting'],
+    catchRate: 40,
+    baseStats: { hp: 88, atk: 120, def: 96, spd: 102, spc: 74 },
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+    description: 'A named blade, the way the old swords all had names: the last argument of a kingdom that no longer exists, still sharp, still undefeated, still waiting for somebody to ask the question.',
+  },
+  'knocker': {
+    id: 'knocker',
+    name: 'Knocker',
+    stage: 'base',
+    line: 'The Kobold Line',
+    evolvesFrom: null,
+    evolvesTo: 'kobold',
+    evolveLevel: 15,
+    types: ['Ground', 'Poison'],
+    catchRate: 190,
+    baseStats: { hp: 46, atk: 58, def: 52, spd: 54, spc: 44 },
+    moves: ['mire-clod', 'venom-nip', 'bristle-guard', 'miasma-cloud'],
+    description: 'A tiny soot-covered mine-sprite who knocks on the tunnel walls. Miners live or die by listening: a knock can mean the ceiling is about to come down — or that something down there wants you to follow the sound.',
+  },
+  'kobold': {
+    id: 'kobold',
+    name: 'Kobold',
+    stage: 'final',
+    line: 'The Kobold Line',
+    evolvesFrom: 'knocker',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ground', 'Poison'],
+    catchRate: 65,
+    baseStats: { hp: 80, atk: 96, def: 86, spd: 78, spc: 76 },
+    moves: ['earth-rend', 'plague-bite', 'bristle-guard', 'blight-fang'],
+    description: 'Keeper of the deep places, hoarder of shining ore, whose breath is the old poison of the mountain. Miners blamed the kobold for a beautiful ore that looked like silver and poisoned them instead: that ore was cobalt. The monster named the metal.',
+  },
+  'goldfish': {
+    id: 'goldfish',
+    name: 'Goldfish',
+    stage: 'base',
+    line: 'The Goldfish Line',
+    evolvesFrom: null,
+    evolvesTo: 'fatfish',
+    evolveLevel: 15,
+    types: ['Water'],
+    catchRate: 255,
+    baseStats: { hp: 24, atk: 18, def: 28, spd: 54, spc: 22 },
+    moves: ['bowl-flop', 'river-mist', 'bristle-guard', 'brook-jet'],
+    description: 'Just a goldfish. Bowl-sized, golden, forgetful, no use in a fight on land at all. It doesn\'t even get an invented name. It\'s a fish.',
+  },
+  'fatfish': {
+    id: 'fatfish',
+    name: 'Fatfish',
+    stage: 'mid',
+    line: 'The Goldfish Line',
+    evolvesFrom: 'goldfish',
+    evolvesTo: 'the-golden-fish',
+    evolveLevel: 45,
+    types: ['Water'],
+    catchRate: 120,
+    baseStats: { hp: 86, atk: 74, def: 68, spd: 42, spc: 58 },
+    moves: ['belly-slam', 'chill-surge', 'river-mist', 'brook-jet'],
+    description: 'It doesn\'t transform — it just gets big and fat, a round orange pond-ball too heavy for any bowl, whose one real attack is the belly slam: it flops its entire weight onto the problem. Out of water it can do exactly one thing, and the one thing works an embarrassing amount of the time.',
+  },
+  'the-golden-fish': {
+    id: 'the-golden-fish',
+    name: 'The Golden Fish',
+    stage: 'final',
+    line: 'The Goldfish Line',
+    evolvesFrom: 'fatfish',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Water'],
+    catchRate: 35,
+    baseStats: { hp: 108, atk: 104, def: 106, spd: 62, spc: 96 },
+    moves: ['belly-slam', 'abyssal-tide', 'chill-surge', 'river-mist'],
+    description: 'The third stage is not a metaphor: its scales turn to literal gold. A living fortune that swims — impossibly heavy, sinking like a stone and swimming anyway, hunted by everyone who has ever heard of it. And the belly slam is now a quarter-ton of gold arriving at speed. Where the Kraken line pays in size, this line pays in value: the joke fish becomes treasure.',
+  },
+  'owlet': {
+    id: 'owlet',
+    name: 'Owlet',
+    stage: 'base',
+    line: 'The Owl',
+    evolvesFrom: null,
+    evolvesTo: 'strix',
+    evolveLevel: 15,
+    types: ['Flying', 'Ghost'],
+    catchRate: 170,
+    baseStats: { hp: 44, atk: 46, def: 42, spd: 60, spc: 54 },
+    moves: ['talon-rake', 'grave-chill', 'shrill-screech', 'dread-gaze'],
+    description: 'A round ball of down with enormous eyes, who can turn his head all the way around and does it at the worst moments.',
+  },
+  'strix': {
+    id: 'strix',
+    name: 'Strix',
+    stage: 'final',
+    line: 'The Owl',
+    evolvesFrom: 'owlet',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Flying', 'Ghost'],
+    catchRate: 65,
+    baseStats: { hp: 76, atk: 80, def: 70, spd: 92, spc: 88 },
+    moves: ['tempest-swoop', 'soul-toll', 'shrill-screech', 'dread-wail'],
+    description: 'Out of Roman lore: the screech-owl of ill omen who comes to windows at night, and what she feeds on the stories only say in daylight.',
+  },
+  'spinnet': {
+    id: 'spinnet',
+    name: 'Spinnet',
+    stage: 'base',
+    line: 'The Spider',
+    evolvesFrom: null,
+    evolvesTo: 'the-widow',
+    evolveLevel: 15,
+    types: ['Bug', 'Poison'],
+    catchRate: 220,
+    baseStats: { hp: 38, atk: 54, def: 38, spd: 58, spc: 42 },
+    moves: ['chitin-nip', 'venom-nip', 'web-snare', 'miasma-cloud'],
+    description: 'A thread of a spider who builds her first web across your doorway.',
+  },
+  'the-widow': {
+    id: 'the-widow',
+    name: 'The Widow',
+    stage: 'final',
+    line: 'The Spider',
+    evolvesFrom: 'spinnet',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Bug', 'Poison'],
+    catchRate: 75,
+    baseStats: { hp: 68, atk: 88, def: 66, spd: 92, spc: 76 },
+    moves: ['locust-scourge', 'plague-bite', 'web-snare', 'blight-fang'],
+    description: 'Glossy black and patient, who eats one husband and is content to wait in the woodpile for the rest of her life to come to her.',
+  },
+  'grass-snake': {
+    id: 'grass-snake',
+    name: 'Grass Snake',
+    stage: 'base',
+    line: 'The Snake',
+    evolvesFrom: null,
+    evolvesTo: 'hoop-snake',
+    evolveLevel: 15,
+    types: ['Poison'],
+    catchRate: 220,
+    baseStats: { hp: 40, atk: 54, def: 40, spd: 64, spc: 42 },
+    moves: ['venom-nip', 'shoulder-bash', 'miasma-cloud', 'savage-howl'],
+    description: 'A harmless green ribbon in the grass who plays dead when he\'s caught, tongue out and everything.',
+  },
+  'hoop-snake': {
+    id: 'hoop-snake',
+    name: 'Hoop Snake',
+    stage: 'final',
+    line: 'The Snake',
+    evolvesFrom: 'grass-snake',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Poison'],
+    catchRate: 75,
+    baseStats: { hp: 70, atk: 86, def: 68, spd: 96, spc: 68 },
+    moves: ['plague-bite', 'blight-fang', 'miasma-cloud', 'war-charge'],
+    description: 'Of American tall tales: he bites his own tail, stiffens into a wheel, and rolls downhill after his prey faster than a horse can run — and the sting is in the tail, so the wheel is a weapon coming at you hub-first.',
+  },
+  'yuki-onna': {
+    id: 'yuki-onna',
+    name: 'Yuki-onna',
+    stage: 'final',
+    line: 'The Snow Woman',
+    evolvesFrom: 'snow-child',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ice', 'Ghost'],
+    catchRate: 50,
+    baseStats: { hp: 80, atk: 68, def: 72, spd: 98, spc: 112 },
+    moves: ['winter-wrath', 'soul-toll', 'black-rime', 'dread-wail'],
+    description: 'The snow woman, beautiful and fatal in the blizzard, drifting barefoot over drifts she does not sink into. Travellers follow her voice out of the storm\'s heart and are found in spring, if they are found.',
+  },
+  'selkie': {
+    id: 'selkie',
+    name: 'Selkie',
+    stage: 'final',
+    line: 'The Selkie',
+    evolvesFrom: 'sleek-pup',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Water'],
+    catchRate: 65,
+    baseStats: { hp: 86, atk: 74, def: 78, spd: 86, spc: 96 },
+    moves: ['abyssal-tide', 'chill-surge', 'river-mist', 'war-charge'],
+    description: 'The seal-folk grown: a swimmer who sheds her seal skin to walk on land, and hides it under a stone against the day the shore asks too much of her. She watches the shore the way the shore watches her.',
+  },
+  'chimera': {
+    id: 'chimera',
+    name: 'Chimera',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fire', 'Poison'],
+    catchRate: 45,
+    baseStats: { hp: 90, atk: 104, def: 82, spd: 92, spc: 100 },
+    moves: ['forge-blaze', 'plague-bite', 'ash-cloud', 'blight-fang'],
+    description: 'The fire-breathing composite: lion, goat, and serpent in one body, and none of the three in charge for long. Three tempers, and a set of teeth for each.',
+  },
+  'will-o-the-wisp': {
+    id: 'will-o-the-wisp',
+    name: 'Will-o\'-the-Wisp',
+    stage: 'final',
+    line: 'The Wisp',
+    evolvesFrom: 'wispling',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ghost', 'Electric'],
+    catchRate: 60,
+    baseStats: { hp: 64, atk: 62, def: 60, spd: 96, spc: 102 },
+    moves: ['soul-toll', 'storm-brand', 'dread-gaze', 'fen-bolt'],
+    description: 'A crown of blue flames dancing over black marsh water, laying a road of reflections that isn\'t there. Follow it and you walk all night and arrive at the same ditch, older. That is the whole trick, and it never fails.',
+  },
+  'snow-child': {
+    id: 'snow-child',
+    name: 'Snow Child',
+    stage: 'base',
+    line: 'The Snow Woman',
+    evolvesFrom: null,
+    evolvesTo: 'yuki-onna',
+    evolveLevel: 15,
+    types: ['Ice', 'Ghost'],
+    catchRate: 160,
+    baseStats: { hp: 46, atk: 42, def: 44, spd: 62, spc: 68 },
+    moves: ['frost-shard', 'grave-chill', 'black-rime', 'dread-gaze'],
+    description: 'A pale child standing barefoot in deep snow at the crossroads, leaving no footprints, holding a traveller\'s lost glove. She returns what the snow takes. The villages do not discuss the arithmetic.',
+  },
+  'sleek-pup': {
+    id: 'sleek-pup',
+    name: 'Sleek Pup',
+    stage: 'base',
+    line: 'The Selkie',
+    evolvesFrom: null,
+    evolvesTo: 'selkie',
+    evolveLevel: 15,
+    types: ['Water'],
+    catchRate: 180,
+    baseStats: { hp: 52, atk: 46, def: 50, spd: 54, spc: 56 },
+    moves: ['brook-jet', 'shoulder-bash', 'river-mist', 'bristle-guard'],
+    description: 'A seal pup on a grey shore with eyes like a person who has heard the joke before. Somewhere under a stone is a skin that fits it better.',
+  },
+  'jack-frost': {
+    id: 'jack-frost',
+    name: 'Jack Frost',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ice'],
+    catchRate: 65,
+    baseStats: { hp: 70, atk: 68, def: 66, spd: 102, spc: 98 },
+    moves: ['winter-wrath', 'hoarfrost-gale', 'black-rime', 'war-charge'],
+    description: 'A spindly frost-sprite who paints ferns of ice on cottage windows, tongue out in concentration, gold rime on his fingers. He signs every window in winter and bites every nose he can reach.',
+  },
+  'bull-calf': {
+    id: 'bull-calf',
+    name: 'Bull Calf',
+    stage: 'base',
+    line: 'The Bull of the Maze',
+    evolvesFrom: null,
+    evolvesTo: 'minotaur',
+    evolveLevel: 15,
+    types: ['Fighting'],
+    catchRate: 160,
+    baseStats: { hp: 54, atk: 68, def: 58, spd: 50, spc: 34 },
+    moves: ['knuckle-blow', 'shoulder-bash', 'war-stance', 'bristle-guard'],
+    description: 'A broad-headed calf in a stone corridor that is clearly a maze, looking for the middle of it with real commitment. Somewhere in the middle is the rest of him. He can hear it stamping. So can you.',
+  },
+  'minotaur': {
+    id: 'minotaur',
+    name: 'Minotaur',
+    stage: 'final',
+    line: 'The Bull of the Maze',
+    evolvesFrom: 'bull-calf',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fighting'],
+    catchRate: 45,
+    baseStats: { hp: 96, atk: 116, def: 94, spd: 78, spc: 64 },
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+    description: 'A bull-headed giant standing in the heart of the labyrinth, one hand flat against the wall, listening for visitors. He did not build the maze and he cannot leave it; he has made his peace with being the reason for it.',
+  },
+  'ogre': {
+    id: 'ogre',
+    name: 'Ogre',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fighting'],
+    catchRate: 50,
+    baseStats: { hp: 108, atk: 114, def: 92, spd: 58, spc: 64 },
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+    description: 'A huge ogre in a miller\'s stolen coat, counting his seven-league boots by the fire, lips moving. He is not stupid; he is slow in the specific way a landslide is slow, and with the same negotiating position.',
+  },
+  'crownlet': {
+    id: 'crownlet',
+    name: 'Crownlet',
+    stage: 'base',
+    line: 'The King of Serpents',
+    evolvesFrom: null,
+    evolvesTo: 'basilisk',
+    evolveLevel: 15,
+    types: ['Poison'],
+    catchRate: 160,
+    baseStats: { hp: 44, atk: 58, def: 46, spd: 60, spc: 54 },
+    moves: ['venom-nip', 'shoulder-bash', 'miasma-cloud', 'savage-howl'],
+    description: 'A tiny crested serpent no longer than a finger, wearing its crown of gold skin, asleep on a dunghill throne. Hatched from a rooster\'s egg, crowned at birth, king of almost nothing yet. The dunghill is a start.',
+  },
+  'basilisk': {
+    id: 'basilisk',
+    name: 'Basilisk',
+    stage: 'final',
+    line: 'The King of Serpents',
+    evolvesFrom: 'crownlet',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Poison'],
+    catchRate: 45,
+    baseStats: { hp: 86, atk: 102, def: 84, spd: 88, spc: 98 },
+    moves: ['plague-bite', 'blight-fang', 'miasma-cloud', 'war-charge'],
+    description: 'The king of serpents in full: crested, gold-crowned, coils raising dust, every plant withered in a circle around it. Its gaze kills, its breath kills, and its crowing kills. Look at it in a mirror, like everyone sensible.',
+  },
+  'fen-serpent': {
+    id: 'fen-serpent',
+    name: 'Fen Serpent',
+    stage: 'base',
+    line: 'The Fen Serpent',
+    evolvesFrom: null,
+    evolvesTo: 'hydra',
+    evolveLevel: 15,
+    types: ['Water', 'Poison'],
+    catchRate: 160,
+    baseStats: { hp: 54, atk: 60, def: 52, spd: 58, spc: 62 },
+    moves: ['brook-jet', 'venom-nip', 'river-mist', 'miasma-cloud'],
+    description: 'A one-headed marsh serpent sliding between reeds, only the eyes and the crown of its head above black water. One head is a fair fight. The fen is patient about arithmetic, and so is she.',
+  },
+  'hydra': {
+    id: 'hydra',
+    name: 'Hydra',
+    stage: 'final',
+    line: 'The Fen Serpent',
+    evolvesFrom: 'fen-serpent',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Poison'],
+    catchRate: 50,
+    baseStats: { hp: 92, atk: 96, def: 82, spd: 76, spc: 96 },
+    moves: ['plague-bite', 'blight-fang', 'miasma-cloud', 'war-charge'],
+    description: 'A many-headed serpent of the burning marsh, two heads watching a cauterized stump, the rest doing sums. Cut off one head and two grow back — unless somebody on your side owns a torch and a grudge. Bring both.',
+  },
+  'manticore': {
+    id: 'manticore',
+    name: 'Manticore',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Poison', 'Flying'],
+    catchRate: 45,
+    baseStats: { hp: 88, atk: 106, def: 82, spd: 94, spc: 88 },
+    moves: ['plague-bite', 'tempest-swoop', 'miasma-cloud', 'gale-dive'],
+    description: 'A man\'s face on a lion\'s body, a scorpion\'s tail full of spines, smiling with three rows of teeth. It has a man\'s face so it can ask you questions. It asks beautifully, and the tail answers first.',
+  },
+  'eaglet': {
+    id: 'eaglet',
+    name: 'Eaglet',
+    stage: 'base',
+    line: 'The Griffin',
+    evolvesFrom: null,
+    evolvesTo: 'griffin',
+    evolveLevel: 15,
+    types: ['Flying'],
+    catchRate: 160,
+    baseStats: { hp: 48, atk: 58, def: 46, spd: 62, spc: 44 },
+    moves: ['talon-rake', 'shoulder-bash', 'shrill-screech', 'swift-lunge'],
+    description: 'A fluffy eagle chick with the beginnings of lion paws, sitting on a hoard of stolen spoons. Half eagle, half lion, all magpie. The spoons are a beginning; gold is a habit it grows into.',
+  },
+  'griffin': {
+    id: 'griffin',
+    name: 'Griffin',
+    stage: 'final',
+    line: 'The Griffin',
+    evolvesFrom: 'eaglet',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Flying'],
+    catchRate: 50,
+    baseStats: { hp: 86, atk: 102, def: 82, spd: 98, spc: 76 },
+    moves: ['tempest-swoop', 'gale-dive', 'shrill-screech', 'war-charge'],
+    description: 'A full griffin on a crag above a treasure road, eagle head and lion body, wings mantled. It guards gold it cannot spend from men who cannot fly. Both parties consider this a fair and ancient arrangement.',
+  },
+  'sphinx': {
+    id: 'sphinx',
+    name: 'Sphinx',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Psychic'],
+    catchRate: 45,
+    baseStats: { hp: 92, atk: 84, def: 86, spd: 88, spc: 116 },
+    moves: ['mind-rend', 'hex-pulse', 'witch-trance', 'war-charge'],
+    description: 'A lion-bodied sphinx with a woman\'s face at a crossroads, one paw on the traveller\'s road, asking. She asks one riddle, and the toll for a wrong answer is everything. The riddle is fair. That is the worst part.',
+  },
+  'winglet': {
+    id: 'winglet',
+    name: 'Winglet',
+    stage: 'base',
+    line: 'The Wyvern',
+    evolvesFrom: null,
+    evolvesTo: 'wyvern',
+    evolveLevel: 15,
+    types: ['Dragon', 'Flying'],
+    catchRate: 120,
+    baseStats: { hp: 48, atk: 60, def: 48, spd: 64, spc: 54 },
+    moves: ['drake-breath', 'talon-rake', 'wyrm-glare', 'shrill-screech'],
+    description: 'A two-legged baby wyvern with wings too big for it, tripping over its own tail-barbs. Two legs, two wings, one stinging tail, and opinions about all three.',
+  },
+  'wyvern': {
+    id: 'wyvern',
+    name: 'Wyvern',
+    stage: 'final',
+    line: 'The Wyvern',
+    evolvesFrom: 'winglet',
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Dragon', 'Flying'],
+    catchRate: 45,
+    baseStats: { hp: 86, atk: 104, def: 82, spd: 100, spc: 90 },
+    moves: ['ancient-fire', 'tempest-swoop', 'wyrm-glare', 'gale-dive'],
+    description: 'A full wyvern in the heraldic manner, wings spread, tail barb in gold. Not a dragon — and it will sting the distinction into anyone who makes it. Four limbs is the whole law, and it enforces it personally.',
+  },
+  'nuckelavee': {
+    id: 'nuckelavee',
+    name: 'Nuckelavee',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Poison', 'Water'],
+    catchRate: 55,
+    baseStats: { hp: 74, atk: 82, def: 72, spd: 76, spc: 82 },
+    moves: ['plague-bite', 'abyssal-tide', 'miasma-cloud', 'chill-surge'],
+    description: 'A skinless horse-and-rider fused into one shape, raw muscle, breathing pestilence over the shore fields. It has no skin and no mercy. Fresh water stops it; nothing else is even an argument.',
+  },
+  'redcap': {
+    id: 'redcap',
+    name: 'Redcap',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Fighting'],
+    catchRate: 60,
+    baseStats: { hp: 78, atk: 102, def: 74, spd: 96, spc: 64 },
+    moves: ['timber-breaker', 'iron-grapple', 'war-stance', 'war-charge'],
+    description: 'A goblin-kin border reiver with an iron pikestaff, dipping his cap in a pool he does not discuss. He dyes his cap in the only dye his trade provides; if it ever dries out, so does he. He is very motivated.',
+  },
+  'leviathan': {
+    id: 'leviathan',
+    name: 'Leviathan',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Water'],
+    catchRate: 20,
+    baseStats: { hp: 116, atk: 104, def: 96, spd: 88, spc: 116 },
+    moves: ['abyssal-tide', 'chill-surge', 'river-mist', 'war-charge'],
+    description: 'A sea-serpent of impossible length coiling through a storm, ships in the distance sailing the other way. The Kraken is the biggest thing in the sea; the Leviathan is why the sea is big. The difference is measured in fleets.',
+  },
+  'behemoth': {
+    id: 'behemoth',
+    name: 'Behemoth',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Ground'],
+    catchRate: 20,
+    baseStats: { hp: 122, atk: 118, def: 114, spd: 64, spc: 96 },
+    moves: ['earth-rend', 'tusk-furrow', 'bristle-guard', 'war-charge'],
+    description: 'A land-beast like a living hill with cedars for ribs, standing in a river that parts around its legs. He eats grass like an ox and moves like a county; the rivers apologize to him and the hills make room.',
+  },
+  'lindworm': {
+    id: 'lindworm',
+    name: 'Lindworm',
+    stage: 'standalone',
+    line: null,
+    evolvesFrom: null,
+    evolvesTo: null,
+    evolveLevel: null,
+    types: ['Dragon', 'Ground'],
+    catchRate: 45,
+    baseStats: { hp: 98, atk: 108, def: 96, spd: 74, spc: 92 },
+    moves: ['ancient-fire', 'earth-rend', 'wyrm-glare', 'tusk-furrow'],
+    description: 'A wingless, two-armed lindworm coiled around a linden tree, watching a prince\'s procession pass below. A prince in worm\'s skin, in the oldest telling, waiting on a kiss and a wedding. The realm has been putting it off for centuries.',
   },
 };
 
@@ -17635,13 +26179,20 @@ function normalizeEncounterZone(rawZone) {
     kind: rawZone.kind,
     name: rawZone.name,
     step_rate_per_256: Number(rawZone.step_rate_per_256),
-    slots: rawZone.slots.map((s) => ({
-      slot: Number(s.slot),
-      species: s.species,
-      speciesId: s.speciesId || normalizeSpeciesId(s.species),
-      level: Number(s.level),
-      percent: Number(s.percent),
-    })),
+    slots: rawZone.slots.map((s) => {
+      const normalized = {
+        slot: Number(s.slot),
+        species: s.species,
+        speciesId: s.speciesId || normalizeSpeciesId(s.species),
+        level: Number(s.level),
+        percent: Number(s.percent),
+      };
+      if (s.note) {
+        normalized.note = String(s.note);
+        normalized.exception = true;
+      }
+      return normalized;
+    }),
   };
 }
 
@@ -17844,6 +26395,642 @@ __exports.loadZ3Table = loadZ3Table;
 
 });
 
+__define("world/encounters-z4.js", function (__exports, __require, __dynImport) {
+// Z4 Encounter Table — The Salt Road.
+// Mirrors ../../game/encounters.json (zone id: "salt-road") with exact
+// species, levels, slot numbers, percent weights, and step_rate_per_256 (25).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ4Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z4_SALT_ROAD = Object.freeze({
+  id: 'salt-road',
+  kind: 'grass',
+  name: 'The Salt Road',
+  step_rate_per_256: 25,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Raven', speciesId: 'raven', level: 35, percent: 20 }),
+    Object.freeze({ slot: 2, species: 'Merecolt', speciesId: 'merecolt', level: 35, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Pip', speciesId: 'pip', level: 36, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Hare', speciesId: 'hare', level: 37, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Cockerel', speciesId: 'cockerel', level: 38, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Kid', speciesId: 'kid', level: 39, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Grass Snake', speciesId: 'grass-snake', level: 40, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Shoat', speciesId: 'shoat', level: 41, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Owlet', speciesId: 'owlet', level: 43, percent: 4 }),
+    Object.freeze({ slot: 10, species: 'Cindernewt', speciesId: 'cindernewt', level: 44, percent: 1 }),
+  ]),
+});
+
+/**
+ * Load the Z4 ("salt-road") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z4_SALT_ROAD if unavailable.
+ */
+async function loadZ4Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z4 = (parsed.zones || []).find((z) => z.id === 'salt-road');
+    if (!z4) throw new Error('Zone "salt-road" not found in encounters.json.');
+    return normalizeEncounterZone(z4);
+  } catch (err) {
+    if (fallback) return Z4_SALT_ROAD;
+    throw err;
+  }
+}
+
+__exports.Z4_SALT_ROAD = Z4_SALT_ROAD;
+__exports.loadZ4Table = loadZ4Table;
+
+});
+
+__define("world/encounters-z5.js", function (__exports, __require, __dynImport) {
+// Z5 Encounter Table — The Tidewater.
+// Mirrors ../../game/encounters.json (zone id: "tidewater") with exact
+// species, levels, slot numbers, percent weights, labeled EXCEPTION slots
+// (slot 10 Kraken, slot 11 Leviathan), and step_rate_per_256 (5).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ5Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z5_TIDEWATER = Object.freeze({
+  id: 'tidewater',
+  kind: 'water',
+  name: 'The Tidewater',
+  step_rate_per_256: 5,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Driblet', speciesId: 'driblet', level: 45, percent: 19 }),
+    Object.freeze({ slot: 2, species: 'Goldfish', speciesId: 'goldfish', level: 45, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Merecolt', speciesId: 'merecolt', level: 47, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Sleek Pup', speciesId: 'sleek-pup', level: 48, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Goldfish', speciesId: 'goldfish', level: 49, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Merecolt', speciesId: 'merecolt', level: 50, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Driblet', speciesId: 'driblet', level: 51, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Fatfish', speciesId: 'fatfish', level: 52, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Merehorse', speciesId: 'merehorse', level: 45, percent: 4 }),
+    // EXCEPTION #1: final form, 1% slot.
+    Object.freeze({
+      slot: 10,
+      species: 'Kraken',
+      speciesId: 'kraken',
+      level: 54,
+      percent: 1,
+      exception: true,
+      note: 'Designated exception #1: final form, 1% slot.',
+    }),
+    // EXCEPTION #5: standalone legendary, 1% slot.
+    Object.freeze({
+      slot: 11,
+      species: 'Leviathan',
+      speciesId: 'leviathan',
+      level: 56,
+      percent: 1,
+      exception: true,
+      note: 'Designated exception #5: standalone legendary, 1% slot.',
+    }),
+  ]),
+});
+
+/**
+ * Load the Z5 ("tidewater") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z5_TIDEWATER if unavailable.
+ */
+async function loadZ5Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z5 = (parsed.zones || []).find((z) => z.id === 'tidewater');
+    if (!z5) throw new Error('Zone "tidewater" not found in encounters.json.');
+    return normalizeEncounterZone(z5);
+  } catch (err) {
+    if (fallback) return Z5_TIDEWATER;
+    throw err;
+  }
+}
+
+__exports.Z5_TIDEWATER = Z5_TIDEWATER;
+__exports.loadZ5Table = loadZ5Table;
+
+});
+
+__define("world/encounters-z6.js", function (__exports, __require, __dynImport) {
+// Z6 Encounter Table — The Iron Road.
+// Mirrors ../../game/encounters.json (zone id: "iron-road") with exact
+// species, levels, slot numbers, percent weights, and step_rate_per_256 (25).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ6Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z6_IRON_ROAD = Object.freeze({
+  id: 'iron-road',
+  kind: 'grass',
+  name: 'The Iron Road',
+  step_rate_per_256: 25,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Clank', speciesId: 'clank', level: 50, percent: 20 }),
+    Object.freeze({ slot: 2, species: 'Knocker', speciesId: 'knocker', level: 50, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Gob', speciesId: 'gob', level: 51, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Nail', speciesId: 'nail', level: 52, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Whelp', speciesId: 'whelp', level: 53, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Clay Figure', speciesId: 'clay-figure', level: 54, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Latchling', speciesId: 'latchling', level: 56, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Cindernewt', speciesId: 'cindernewt', level: 57, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Briar Sapling', speciesId: 'briar-sapling', level: 50, percent: 4 }),
+    Object.freeze({ slot: 10, species: 'Coalback', speciesId: 'coalback', level: 51, percent: 1 }),
+  ]),
+});
+
+/**
+ * Load the Z6 ("iron-road") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z6_IRON_ROAD if unavailable.
+ */
+async function loadZ6Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z6 = (parsed.zones || []).find((z) => z.id === 'iron-road');
+    if (!z6) throw new Error('Zone "iron-road" not found in encounters.json.');
+    return normalizeEncounterZone(z6);
+  } catch (err) {
+    if (fallback) return Z6_IRON_ROAD;
+    throw err;
+  }
+}
+
+__exports.Z6_IRON_ROAD = Z6_IRON_ROAD;
+__exports.loadZ6Table = loadZ6Table;
+
+});
+
+__define("world/encounters-z7.js", function (__exports, __require, __dynImport) {
+// Z7 Encounter Table — The Kobold Deep.
+// Mirrors ../../game/encounters.json (zone id: "kobold-deep") with exact
+// species, levels, slot numbers, percent weights, labeled EXCEPTION slot
+// (slot 10 The Hoard), and step_rate_per_256 (10).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ7Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z7_KOBOLD_DEEP = Object.freeze({
+  id: 'kobold-deep',
+  kind: 'cave',
+  name: 'The Kobold Deep',
+  step_rate_per_256: 10,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Knocker', speciesId: 'knocker', level: 53, percent: 20 }),
+    Object.freeze({ slot: 2, species: 'Knocker', speciesId: 'knocker', level: 54, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Clank', speciesId: 'clank', level: 55, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Knocker', speciesId: 'knocker', level: 56, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Latchling', speciesId: 'latchling', level: 57, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Pip', speciesId: 'pip', level: 58, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Clank', speciesId: 'clank', level: 59, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Clay Figure', speciesId: 'clay-figure', level: 60, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Trollkin', speciesId: 'trollkin', level: 61, percent: 4 }),
+    // EXCEPTION #2: final form, 1% slot.
+    Object.freeze({
+      slot: 10,
+      species: 'The Hoard',
+      speciesId: 'the-hoard',
+      level: 62,
+      percent: 1,
+      exception: true,
+      note: 'Designated exception #2: final form, 1% slot.',
+    }),
+  ]),
+});
+
+/**
+ * Load the Z7 ("kobold-deep") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z7_KOBOLD_DEEP if unavailable.
+ */
+async function loadZ7Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z7 = (parsed.zones || []).find((z) => z.id === 'kobold-deep');
+    if (!z7) throw new Error('Zone "kobold-deep" not found in encounters.json.');
+    return normalizeEncounterZone(z7);
+  } catch (err) {
+    if (fallback) return Z7_KOBOLD_DEEP;
+    throw err;
+  }
+}
+
+__exports.Z7_KOBOLD_DEEP = Z7_KOBOLD_DEEP;
+__exports.loadZ7Table = loadZ7Table;
+
+});
+
+__define("world/encounters-z8.js", function (__exports, __require, __dynImport) {
+// Z8 Encounter Table — The Ashen Downs.
+// Mirrors ../../game/encounters.json (zone id: "ashen-downs") with exact
+// species, levels, slot numbers, percent weights, and step_rate_per_256 (25).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ8Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z8_ASHEN_DOWNS = Object.freeze({
+  id: 'ashen-downs',
+  kind: 'grass',
+  name: 'The Ashen Downs',
+  step_rate_per_256: 25,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Whelp', speciesId: 'whelp', level: 59, percent: 20 }),
+    Object.freeze({ slot: 2, species: 'Hellhound', speciesId: 'hellhound', level: 59, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Cindernewt', speciesId: 'cindernewt', level: 60, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Soot', speciesId: 'soot', level: 61, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Nail', speciesId: 'nail', level: 62, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Flutterbook', speciesId: 'flutterbook', level: 63, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Raven', speciesId: 'raven', level: 64, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Two-Headed Hound', speciesId: 'two-headed-hound', level: 59, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Coalback', speciesId: 'coalback', level: 65, percent: 4 }),
+    Object.freeze({ slot: 10, species: 'Warbrand', speciesId: 'warbrand', level: 59, percent: 1 }),
+  ]),
+});
+
+/**
+ * Load the Z8 ("ashen-downs") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z8_ASHEN_DOWNS if unavailable.
+ */
+async function loadZ8Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z8 = (parsed.zones || []).find((z) => z.id === 'ashen-downs');
+    if (!z8) throw new Error('Zone "ashen-downs" not found in encounters.json.');
+    return normalizeEncounterZone(z8);
+  } catch (err) {
+    if (fallback) return Z8_ASHEN_DOWNS;
+    throw err;
+  }
+}
+
+__exports.Z8_ASHEN_DOWNS = Z8_ASHEN_DOWNS;
+__exports.loadZ8Table = loadZ8Table;
+
+});
+
+__define("world/encounters-z9.js", function (__exports, __require, __dynImport) {
+// Z9 Encounter Table — The Fields of the Dead.
+// Mirrors ../../game/encounters.json (zone id: "fields-of-the-dead") with exact
+// species, levels, slot numbers, percent weights, labeled EXCEPTION slot
+// (slot 10 Elder Ghoul), and step_rate_per_256 (15).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ9Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z9_FIELDS_OF_THE_DEAD = Object.freeze({
+  id: 'fields-of-the-dead',
+  kind: 'graveyard',
+  name: 'The Fields of the Dead',
+  step_rate_per_256: 15,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Wispling', speciesId: 'wispling', level: 61, percent: 20 }),
+    Object.freeze({ slot: 2, species: 'Bonepicker', speciesId: 'bonepicker', level: 61, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Gravegnaw', speciesId: 'gravegnaw', level: 62, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Fledgling Vampire', speciesId: 'fledgling-vampire', level: 63, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Soot', speciesId: 'soot', level: 64, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Bonepicker', speciesId: 'bonepicker', level: 65, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Revenant', speciesId: 'revenant', level: 66, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Ghoul', speciesId: 'ghoul', level: 61, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Necromancer', speciesId: 'necromancer', level: 62, percent: 4 }),
+    // EXCEPTION #3: final form, 1% slot.
+    Object.freeze({
+      slot: 10,
+      species: 'Elder Ghoul',
+      speciesId: 'elder-ghoul',
+      level: 69,
+      percent: 1,
+      exception: true,
+      note: 'Designated exception #3: final form, 1% slot.',
+    }),
+  ]),
+});
+
+/**
+ * Load the Z9 ("fields-of-the-dead") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z9_FIELDS_OF_THE_DEAD if unavailable.
+ */
+async function loadZ9Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z9 = (parsed.zones || []).find((z) => z.id === 'fields-of-the-dead');
+    if (!z9) throw new Error('Zone "fields-of-the-dead" not found in encounters.json.');
+    return normalizeEncounterZone(z9);
+  } catch (err) {
+    if (fallback) return Z9_FIELDS_OF_THE_DEAD;
+    throw err;
+  }
+}
+
+__exports.Z9_FIELDS_OF_THE_DEAD = Z9_FIELDS_OF_THE_DEAD;
+__exports.loadZ9Table = loadZ9Table;
+
+});
+
+__define("world/encounters-z10.js", function (__exports, __require, __dynImport) {
+// Z10 Encounter Table — The White Waste.
+// Mirrors ../../game/encounters.json (zone id: "white-waste") with exact
+// species, levels, slot numbers, percent weights, and step_rate_per_256 (20).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ10Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z10_WHITE_WASTE = Object.freeze({
+  id: 'white-waste',
+  kind: 'snow',
+  name: 'The White Waste',
+  step_rate_per_256: 20,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Yeti', speciesId: 'yeti', level: 67, percent: 20 }),
+    Object.freeze({ slot: 2, species: 'Timber Cub', speciesId: 'timber-cub', level: 67, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Hare', speciesId: 'hare', level: 68, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Owlet', speciesId: 'owlet', level: 68, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Pip', speciesId: 'pip', level: 69, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Soot', speciesId: 'soot', level: 69, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Yeti', speciesId: 'yeti', level: 71, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Woods Ape', speciesId: 'woods-ape', level: 67, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Three-Tail Fox', speciesId: 'three-tail-fox', level: 68, percent: 4 }),
+    Object.freeze({ slot: 10, species: 'Pale Cocoon', speciesId: 'pale-cocoon', level: 69, percent: 1 }),
+  ]),
+});
+
+/**
+ * Load the Z10 ("white-waste") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z10_WHITE_WASTE if unavailable.
+ */
+async function loadZ10Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z10 = (parsed.zones || []).find((z) => z.id === 'white-waste');
+    if (!z10) throw new Error('Zone "white-waste" not found in encounters.json.');
+    return normalizeEncounterZone(z10);
+  } catch (err) {
+    if (fallback) return Z10_WHITE_WASTE;
+    throw err;
+  }
+}
+
+__exports.Z10_WHITE_WASTE = Z10_WHITE_WASTE;
+__exports.loadZ10Table = loadZ10Table;
+
+});
+
+__define("world/encounters-z11.js", function (__exports, __require, __dynImport) {
+// Z11 Encounter Table — The King's Road.
+// Mirrors ../../game/encounters.json (zone id: "kings-road") with exact
+// species, levels, slot numbers, percent weights, and step_rate_per_256 (25).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ11Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z11_KINGS_ROAD = Object.freeze({
+  id: 'kings-road',
+  kind: 'grass',
+  name: "The King's Road",
+  step_rate_per_256: 25,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Raven', speciesId: 'raven', level: 73, percent: 20 }),
+    Object.freeze({ slot: 2, species: 'Whelp', speciesId: 'whelp', level: 73, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Merecolt', speciesId: 'merecolt', level: 74, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Gob', speciesId: 'gob', level: 74, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Knocker', speciesId: 'knocker', level: 75, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Cindernewt', speciesId: 'cindernewt', level: 76, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Goblin', speciesId: 'goblin', level: 77, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Merehorse', speciesId: 'merehorse', level: 77, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Three-Tail Fox', speciesId: 'three-tail-fox', level: 78, percent: 4 }),
+    Object.freeze({ slot: 10, species: 'Warbrand', speciesId: 'warbrand', level: 79, percent: 1 }),
+  ]),
+});
+
+/**
+ * Load the Z11 ("kings-road") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z11_KINGS_ROAD if unavailable.
+ */
+async function loadZ11Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z11 = (parsed.zones || []).find((z) => z.id === 'kings-road');
+    if (!z11) throw new Error('Zone "kings-road" not found in encounters.json.');
+    return normalizeEncounterZone(z11);
+  } catch (err) {
+    if (fallback) return Z11_KINGS_ROAD;
+    throw err;
+  }
+}
+
+__exports.Z11_KINGS_ROAD = Z11_KINGS_ROAD;
+__exports.loadZ11Table = loadZ11Table;
+
+});
+
+__define("world/encounters-z12.js", function (__exports, __require, __dynImport) {
+// Z12 Encounter Table — The Long Stair.
+// Mirrors ../../game/encounters.json (zone id: "long-stair") with exact
+// species, levels, slot numbers, percent weights, labeled EXCEPTION slots
+// (slot 10 Dragon, slot 11 Behemoth), and step_rate_per_256 (15).
+// Embedded as an ES module so the browser build works offline / file:// / itch.io
+// with zero build step; loadZ12Table() is also provided for Node/HTTP verification.
+
+const { normalizeEncounterZone } = __require("world/encounters-z1.js");
+
+const Z12_LONG_STAIR = Object.freeze({
+  id: 'long-stair',
+  kind: 'pass',
+  name: 'The Long Stair',
+  step_rate_per_256: 15,
+  slots: Object.freeze([
+    Object.freeze({ slot: 1, species: 'Wyrmling', speciesId: 'wyrmling', level: 81, percent: 19 }),
+    Object.freeze({ slot: 2, species: 'Clank', speciesId: 'clank', level: 82, percent: 20 }),
+    Object.freeze({ slot: 3, species: 'Nail', speciesId: 'nail', level: 83, percent: 15 }),
+    Object.freeze({ slot: 4, species: 'Flutterbook', speciesId: 'flutterbook', level: 85, percent: 10 }),
+    Object.freeze({ slot: 5, species: 'Whelp', speciesId: 'whelp', level: 86, percent: 10 }),
+    Object.freeze({ slot: 6, species: 'Gob', speciesId: 'gob', level: 88, percent: 10 }),
+    Object.freeze({ slot: 7, species: 'Drake', speciesId: 'drake', level: 81, percent: 5 }),
+    Object.freeze({ slot: 8, species: 'Suit of Armor', speciesId: 'suit-of-armor', level: 82, percent: 5 }),
+    Object.freeze({ slot: 9, species: 'Grimoire', speciesId: 'grimoire', level: 83, percent: 4 }),
+    // EXCEPTION #4: final form, 1% slot.
+    Object.freeze({
+      slot: 10,
+      species: 'Dragon',
+      speciesId: 'dragon',
+      level: 93,
+      percent: 1,
+      exception: true,
+      note: 'Designated exception #4: final form, 1% slot.',
+    }),
+    // EXCEPTION #6: standalone legendary, 1% slot.
+    Object.freeze({
+      slot: 11,
+      species: 'Behemoth',
+      speciesId: 'behemoth',
+      level: 95,
+      percent: 1,
+      exception: true,
+      note: 'Designated exception #6: standalone legendary, 1% slot.',
+    }),
+  ]),
+});
+
+/**
+ * Load the Z12 ("long-stair") encounter table directly from ../../game/encounters.json.
+ * Falls back to Z12_LONG_STAIR if unavailable.
+ */
+async function loadZ12Table(options = {}) {
+  const fallback = options.fallback !== false;
+  const jsonUrl = new URL('../../game/encounters.json', location.href);
+
+  try {
+    let rawText;
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFile } = await __dynImport('node:fs/promises');
+      rawText = await readFile(jsonUrl, 'utf8');
+    } else if (typeof fetch === 'function') {
+      const resp = await fetch(jsonUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      rawText = await resp.text();
+    } else {
+      throw new Error('No file or fetch loader available.');
+    }
+
+    const parsed = JSON.parse(rawText);
+    const z12 = (parsed.zones || []).find((z) => z.id === 'long-stair');
+    if (!z12) throw new Error('Zone "long-stair" not found in encounters.json.');
+    return normalizeEncounterZone(z12);
+  } catch (err) {
+    if (fallback) return Z12_LONG_STAIR;
+    throw err;
+  }
+}
+
+__exports.Z12_LONG_STAIR = Z12_LONG_STAIR;
+__exports.loadZ12Table = loadZ12Table;
+
+});
+
 __define("world/engine-bridge.js", function (__exports, __require, __dynImport) {
 // Engine bridge & contract-compliant fallback stubs for Chunk 2 (World).
 // Obeys ../PLAN.md shared contracts so world/ works standalone (Node & browser)
@@ -17929,6 +27116,70 @@ const SLICE_SPECIES = Object.freeze({
   'fen-serpent': { id: 'fen-serpent', name: 'Fen Serpent', types: ['Water', 'Poison'], baseHp: 54 },
   hydra: { id: 'hydra', name: 'Hydra', types: ['Poison'], baseHp: 92 },
   nuckelavee: { id: 'nuckelavee', name: 'Nuckelavee', types: ['Poison', 'Water'], baseHp: 74 },
+
+  // Full first-country roster expansion (Rock lines + Z4-Z12 + Wardens 4-8, Court, High Tamer)
+  wyrmling: { id: 'wyrmling', name: 'Wyrmling', types: ['Dragon'], baseHp: 52 },
+  drake: { id: 'drake', name: 'Drake', types: ['Dragon'], baseHp: 74 },
+  dragon: { id: 'dragon', name: 'Dragon', types: ['Dragon'], baseHp: 104 },
+  hellhound: { id: 'hellhound', name: 'Hellhound', types: ['Fire'], baseHp: 76 },
+  yeti: { id: 'yeti', name: 'Yeti', types: ['Ice'], baseHp: 96 },
+  banshee: { id: 'banshee', name: 'Banshee', types: ['Ghost'], baseHp: 72 },
+  wendigo: { id: 'wendigo', name: 'Wendigo', types: ['Ice', 'Ghost'], baseHp: 92 },
+  "fledgling-vampire": { id: 'fledgling-vampire', name: 'Fledgling Vampire', types: ['Ghost', 'Flying'], baseHp: 48 },
+  vampire: { id: 'vampire', name: 'Vampire', types: ['Ghost', 'Flying'], baseHp: 74 },
+  "master-vampire": { id: 'master-vampire', name: 'Master Vampire', types: ['Ghost', 'Flying'], baseHp: 96 },
+  gravegnaw: { id: 'gravegnaw', name: 'Gravegnaw', types: ['Ghost', 'Ground'], baseHp: 50 },
+  ghoul: { id: 'ghoul', name: 'Ghoul', types: ['Ghost', 'Ground'], baseHp: 74 },
+  "elder-ghoul": { id: 'elder-ghoul', name: 'Elder Ghoul', types: ['Ghost', 'Ground'], baseHp: 98 },
+  bonepicker: { id: 'bonepicker', name: 'Bonepicker', types: ['Ghost', 'Psychic'], baseHp: 34 },
+  necromancer: { id: 'necromancer', name: 'Necromancer', types: ['Ghost', 'Psychic'], baseHp: 60 },
+  lich: { id: 'lich', name: 'Lich', types: ['Ghost', 'Psychic'], baseHp: 88 },
+  revenant: { id: 'revenant', name: 'Revenant', types: ['Ghost'], baseHp: 92 },
+  driblet: { id: 'driblet', name: 'Driblet', types: ['Water'], baseHp: 26 },
+  kraken: { id: 'kraken', name: 'Kraken', types: ['Water'], baseHp: 102 },
+  latchling: { id: 'latchling', name: 'Latchling', types: ['Normal'], baseHp: 42 },
+  mimic: { id: 'mimic', name: 'Mimic', types: ['Normal'], baseHp: 72 },
+  "the-hoard": { id: 'the-hoard', name: 'The Hoard', types: ['Normal'], baseHp: 110 },
+  "wolf-pup": { id: 'wolf-pup', name: 'Wolf Pup', types: ['Fire'], baseHp: 48 },
+  wolf: { id: 'wolf', name: 'Wolf', types: ['Fire'], baseHp: 70 },
+  marchosias: { id: 'marchosias', name: 'Marchosias', types: ['Fire', 'Flying'], baseHp: 92 },
+  clank: { id: 'clank', name: 'Clank', types: ['Ghost', 'Rock'], baseHp: 40 },
+  "suit-of-armor": { id: 'suit-of-armor', name: 'Suit of Armor', types: ['Ghost', 'Rock'], baseHp: 62 },
+  "the-kingsguard": { id: 'the-kingsguard', name: 'The Kingsguard', types: ['Ghost', 'Rock'], baseHp: 86 },
+  flutterbook: { id: 'flutterbook', name: 'Flutterbook', types: ['Psychic', 'Ghost'], baseHp: 40 },
+  grimoire: { id: 'grimoire', name: 'Grimoire', types: ['Psychic', 'Ghost'], baseHp: 62 },
+  "the-book-of-names": { id: 'the-book-of-names', name: 'The Book of Names', types: ['Psychic', 'Ghost'], baseHp: 86 },
+  nail: { id: 'nail', name: 'Nail', types: ['Fighting'], baseHp: 42 },
+  warbrand: { id: 'warbrand', name: 'Warbrand', types: ['Fighting'], baseHp: 64 },
+  "the-kings-answer": { id: 'the-kings-answer', name: 'The King\'s Answer', types: ['Fighting'], baseHp: 88 },
+  knocker: { id: 'knocker', name: 'Knocker', types: ['Ground', 'Poison'], baseHp: 46 },
+  kobold: { id: 'kobold', name: 'Kobold', types: ['Ground', 'Poison'], baseHp: 80 },
+  goldfish: { id: 'goldfish', name: 'Goldfish', types: ['Water'], baseHp: 24 },
+  fatfish: { id: 'fatfish', name: 'Fatfish', types: ['Water'], baseHp: 86 },
+  "the-golden-fish": { id: 'the-golden-fish', name: 'The Golden Fish', types: ['Water'], baseHp: 108 },
+  "yuki-onna": { id: 'yuki-onna', name: 'Yuki-onna', types: ['Ice', 'Ghost'], baseHp: 80 },
+  selkie: { id: 'selkie', name: 'Selkie', types: ['Water'], baseHp: 86 },
+  chimera: { id: 'chimera', name: 'Chimera', types: ['Fire', 'Poison'], baseHp: 90 },
+  "snow-child": { id: 'snow-child', name: 'Snow Child', types: ['Ice', 'Ghost'], baseHp: 46 },
+  "sleek-pup": { id: 'sleek-pup', name: 'Sleek Pup', types: ['Water'], baseHp: 52 },
+  "jack-frost": { id: 'jack-frost', name: 'Jack Frost', types: ['Ice'], baseHp: 70 },
+  "bull-calf": { id: 'bull-calf', name: 'Bull Calf', types: ['Fighting'], baseHp: 54 },
+  minotaur: { id: 'minotaur', name: 'Minotaur', types: ['Fighting'], baseHp: 96 },
+  trollkin: { id: 'trollkin', name: 'Trollkin', types: ['Rock', 'Ground'], baseHp: 52 },
+  troll: { id: 'troll', name: 'Troll', types: ['Rock', 'Ground'], baseHp: 96 },
+  ogre: { id: 'ogre', name: 'Ogre', types: ['Fighting'], baseHp: 108 },
+  crownlet: { id: 'crownlet', name: 'Crownlet', types: ['Poison'], baseHp: 44 },
+  basilisk: { id: 'basilisk', name: 'Basilisk', types: ['Poison'], baseHp: 86 },
+  manticore: { id: 'manticore', name: 'Manticore', types: ['Poison', 'Flying'], baseHp: 88 },
+  eaglet: { id: 'eaglet', name: 'Eaglet', types: ['Flying'], baseHp: 48 },
+  griffin: { id: 'griffin', name: 'Griffin', types: ['Flying'], baseHp: 86 },
+  sphinx: { id: 'sphinx', name: 'Sphinx', types: ['Psychic'], baseHp: 92 },
+  winglet: { id: 'winglet', name: 'Winglet', types: ['Dragon', 'Flying'], baseHp: 48 },
+  wyvern: { id: 'wyvern', name: 'Wyvern', types: ['Dragon', 'Flying'], baseHp: 86 },
+  redcap: { id: 'redcap', name: 'Redcap', types: ['Fighting'], baseHp: 78 },
+  leviathan: { id: 'leviathan', name: 'Leviathan', types: ['Water'], baseHp: 116 },
+  behemoth: { id: 'behemoth', name: 'Behemoth', types: ['Ground'], baseHp: 122 },
+  lindworm: { id: 'lindworm', name: 'Lindworm', types: ['Dragon', 'Ground'], baseHp: 98 },
 });
 
 let configuredEngine = null;
@@ -18281,89 +27532,159 @@ __exports.createEventCollector = createEventCollector;
 __define("world/index.js", function (__exports, __require, __dynImport) {
 // Public entry point for Chunk 2 — WORLD (SEALBOUND).
 
-const __re112 = __require("world/engine-bridge.js");
-__exports.SLICE_SPECIES = __re112.SLICE_SPECIES;
-__exports.configureEngine = __re112.configureEngine;
-__exports.getConfiguredEngine = __re112.getConfiguredEngine;
-__exports.tryLoadEngine = __re112.tryLoadEngine;
-__exports.createSeededRng = __re112.createSeededRng;
-__exports.resolveRng = __re112.resolveRng;
-__exports.normalizeSpeciesId = __re112.normalizeSpeciesId;
-__exports.getSpeciesData = __re112.getSpeciesData;
-__exports.getSpeciesName = __re112.getSpeciesName;
-__exports.computeFallbackMaxHp = __re112.computeFallbackMaxHp;
-__exports.getMaxHp = __re112.getMaxHp;
-__exports.createMonsterInstance = __re112.createMonsterInstance;
-__exports.healMonster = __re112.healMonster;
-__exports.createInitialState = __re112.createInitialState;
-__exports.ensureWorldStateShape = __re112.ensureWorldStateShape;
-__exports.makeNarrationEvent = __re112.makeNarrationEvent;
-__exports.createNarrationBus = __re112.createNarrationBus;
+const __re212 = __require("world/engine-bridge.js");
+__exports.SLICE_SPECIES = __re212.SLICE_SPECIES;
+__exports.configureEngine = __re212.configureEngine;
+__exports.getConfiguredEngine = __re212.getConfiguredEngine;
+__exports.tryLoadEngine = __re212.tryLoadEngine;
+__exports.createSeededRng = __re212.createSeededRng;
+__exports.resolveRng = __re212.resolveRng;
+__exports.normalizeSpeciesId = __re212.normalizeSpeciesId;
+__exports.getSpeciesData = __re212.getSpeciesData;
+__exports.getSpeciesName = __re212.getSpeciesName;
+__exports.computeFallbackMaxHp = __re212.computeFallbackMaxHp;
+__exports.getMaxHp = __re212.getMaxHp;
+__exports.createMonsterInstance = __re212.createMonsterInstance;
+__exports.healMonster = __re212.healMonster;
+__exports.createInitialState = __re212.createInitialState;
+__exports.ensureWorldStateShape = __re212.ensureWorldStateShape;
+__exports.makeNarrationEvent = __re212.makeNarrationEvent;
+__exports.createNarrationBus = __re212.createNarrationBus;
 
-const __re113 = __require("world/encounters-z1.js");
-__exports.Z1_MILLERS_ROAD = __re113.Z1_MILLERS_ROAD;
-__exports.normalizeEncounterZone = __re113.normalizeEncounterZone;
-__exports.loadZ1Table = __re113.loadZ1Table;
-__exports.rollStepTriggersEncounter = __re113.rollStepTriggersEncounter;
-__exports.rollEncounterSlot = __re113.rollEncounterSlot;
+const __re213 = __require("world/encounters-z1.js");
+__exports.Z1_MILLERS_ROAD = __re213.Z1_MILLERS_ROAD;
+__exports.normalizeEncounterZone = __re213.normalizeEncounterZone;
+__exports.loadZ1Table = __re213.loadZ1Table;
+__exports.rollStepTriggersEncounter = __re213.rollStepTriggersEncounter;
+__exports.rollEncounterSlot = __re213.rollEncounterSlot;
 
-const __re114 = __require("world/encounters-z2.js");
-__exports.Z2_FENWICK_FOREST = __re114.Z2_FENWICK_FOREST;
-__exports.loadZ2Table = __re114.loadZ2Table;
+const __re214 = __require("world/encounters-z2.js");
+__exports.Z2_FENWICK_FOREST = __re214.Z2_FENWICK_FOREST;
+__exports.loadZ2Table = __re214.loadZ2Table;
 
-const __re115 = __require("world/encounters-z3.js");
-__exports.Z3_THORNWILDS = __re115.Z3_THORNWILDS;
-__exports.loadZ3Table = __re115.loadZ3Table;
+const __re215 = __require("world/encounters-z3.js");
+__exports.Z3_THORNWILDS = __re215.Z3_THORNWILDS;
+__exports.loadZ3Table = __re215.loadZ3Table;
 
-const __re116 = __require("world/places.js");
-__exports.MAX_PARTY_SIZE = __re116.MAX_PARTY_SIZE;
-__exports.STARTER_LEVEL = __re116.STARTER_LEVEL;
-__exports.LODGE_GIFT = __re116.LODGE_GIFT;
-__exports.LESSON_GIFT = __re116.LESSON_GIFT;
-__exports.HEALERS_HALL_FEE = __re116.HEALERS_HALL_FEE;
-__exports.RABBIT_JOB = __re116.RABBIT_JOB;
-__exports.STARTERS = __re116.STARTERS;
-__exports.MARKET_CATALOG = __re116.MARKET_CATALOG;
-__exports.WARDENS = __re116.WARDENS;
-__exports.PLACES = __re116.PLACES;
-__exports.PLACE_ORDER = __re116.PLACE_ORDER;
-__exports.getPlace = __re116.getPlace;
-__exports.isSafeLocation = __re116.isSafeLocation;
-__exports.getNeighbors = __re116.getNeighbors;
-__exports.getMarketCatalog = __re116.getMarketCatalog;
+const __re216 = __require("world/encounters-z4.js");
+__exports.Z4_SALT_ROAD = __re216.Z4_SALT_ROAD;
+__exports.loadZ4Table = __re216.loadZ4Table;
 
-const __re117 = __require("world/world.js");
-__exports.ENCOUNTER_TABLES = __re117.ENCOUNTER_TABLES;
-__exports.getEncounterTable = __re117.getEncounterTable;
-__exports.isWardenDefeated = __re117.isWardenDefeated;
-__exports.markWardenDefeated = __re117.markWardenDefeated;
-__exports.describeLocation = __re117.describeLocation;
-__exports.getAvailableActions = __re117.getAvailableActions;
-__exports.moveTo = __re117.moveTo;
-__exports.restAtHome = __re117.restAtHome;
-__exports.visitVillageHealer = __re117.visitVillageHealer;
-__exports.runLodgeTutorial = __re117.runLodgeTutorial;
-__exports.chooseStarter = __re117.chooseStarter;
-__exports.walkStep = __re117.walkStep;
-__exports.walkUntilEncounter = __re117.walkUntilEncounter;
-__exports.visitHealersHall = __re117.visitHealersHall;
-__exports.healAtLocation = __re117.healAtLocation;
-__exports.buyItem = __re117.buyItem;
-__exports.sellItem = __re117.sellItem;
-__exports.useDraught = __re117.useDraught;
-__exports.useSalve = __re117.useSalve;
-__exports.visitReedCuttersGuild = __re117.visitReedCuttersGuild;
-__exports.inspectWardenGate = __re117.inspectWardenGate;
-__exports.challengeWarden = __re117.challengeWarden;
-__exports.runDemoEnding = __re117.runDemoEnding;
-__exports.isRabbitJobCompleted = __re117.isRabbitJobCompleted;
-__exports.talkToFarmer = __re117.talkToFarmer;
-__exports.startRabbitJob = __re117.startRabbitJob;
-__exports.advanceRabbitJob = __re117.advanceRabbitJob;
-__exports.depositToStorage = __re117.depositToStorage;
-__exports.withdrawFromStorage = __re117.withdrawFromStorage;
-__exports.swapPartyAndStorage = __re117.swapPartyAndStorage;
-__exports.describeStorage = __re117.describeStorage;
+const __re217 = __require("world/encounters-z5.js");
+__exports.Z5_TIDEWATER = __re217.Z5_TIDEWATER;
+__exports.loadZ5Table = __re217.loadZ5Table;
+
+const __re218 = __require("world/encounters-z6.js");
+__exports.Z6_IRON_ROAD = __re218.Z6_IRON_ROAD;
+__exports.loadZ6Table = __re218.loadZ6Table;
+
+const __re219 = __require("world/encounters-z7.js");
+__exports.Z7_KOBOLD_DEEP = __re219.Z7_KOBOLD_DEEP;
+__exports.loadZ7Table = __re219.loadZ7Table;
+
+const __re220 = __require("world/encounters-z8.js");
+__exports.Z8_ASHEN_DOWNS = __re220.Z8_ASHEN_DOWNS;
+__exports.loadZ8Table = __re220.loadZ8Table;
+
+const __re221 = __require("world/encounters-z9.js");
+__exports.Z9_FIELDS_OF_THE_DEAD = __re221.Z9_FIELDS_OF_THE_DEAD;
+__exports.loadZ9Table = __re221.loadZ9Table;
+
+const __re222 = __require("world/encounters-z10.js");
+__exports.Z10_WHITE_WASTE = __re222.Z10_WHITE_WASTE;
+__exports.loadZ10Table = __re222.loadZ10Table;
+
+const __re223 = __require("world/encounters-z11.js");
+__exports.Z11_KINGS_ROAD = __re223.Z11_KINGS_ROAD;
+__exports.loadZ11Table = __re223.loadZ11Table;
+
+const __re224 = __require("world/encounters-z12.js");
+__exports.Z12_LONG_STAIR = __re224.Z12_LONG_STAIR;
+__exports.loadZ12Table = __re224.loadZ12Table;
+
+const __re225 = __require("world/places.js");
+__exports.MAX_PARTY_SIZE = __re225.MAX_PARTY_SIZE;
+__exports.STARTER_LEVEL = __re225.STARTER_LEVEL;
+__exports.LODGE_GIFT = __re225.LODGE_GIFT;
+__exports.LESSON_GIFT = __re225.LESSON_GIFT;
+__exports.HEALERS_HALL_FEE = __re225.HEALERS_HALL_FEE;
+__exports.RABBIT_JOB = __re225.RABBIT_JOB;
+__exports.STARTERS = __re225.STARTERS;
+__exports.MARKET_CATALOG = __re225.MARKET_CATALOG;
+__exports.WARDENS = __re225.WARDENS;
+__exports.REQUIRED_CREST_IDS = __re225.REQUIRED_CREST_IDS;
+__exports.COURT_ORDER = __re225.COURT_ORDER;
+__exports.COURT_OF_FOUR = __re225.COURT_OF_FOUR;
+__exports.HIGH_TAMER = __re225.HIGH_TAMER;
+__exports.PLACES = __re225.PLACES;
+__exports.PLACE_ORDER = __re225.PLACE_ORDER;
+__exports.getPlace = __re225.getPlace;
+__exports.isSafeLocation = __re225.isSafeLocation;
+__exports.getNeighbors = __re225.getNeighbors;
+__exports.getMarketCatalog = __re225.getMarketCatalog;
+
+const __re226 = __require("world/world.js");
+__exports.ENCOUNTER_TABLES = __re226.ENCOUNTER_TABLES;
+__exports.getEncounterTable = __re226.getEncounterTable;
+__exports.isWardenDefeated = __re226.isWardenDefeated;
+__exports.markWardenDefeated = __re226.markWardenDefeated;
+__exports.getCrestRegistryStatus = __re226.getCrestRegistryStatus;
+__exports.hasAllEightCrests = __re226.hasAllEightCrests;
+__exports.canEnterLongStair = __re226.canEnterLongStair;
+__exports.isCourtMemberDefeated = __re226.isCourtMemberDefeated;
+__exports.getCourtStatus = __re226.getCourtStatus;
+__exports.isHighTamerDefeated = __re226.isHighTamerDefeated;
+__exports.canEnterBindingHollow = __re226.canEnterBindingHollow;
+__exports.isBoundOneBound = __re226.isBoundOneBound;
+__exports.describeLocation = __re226.describeLocation;
+__exports.getAvailableActions = __re226.getAvailableActions;
+__exports.moveTo = __re226.moveTo;
+__exports.restAtHome = __re226.restAtHome;
+__exports.visitVillageHealer = __re226.visitVillageHealer;
+__exports.runLodgeTutorial = __re226.runLodgeTutorial;
+__exports.chooseStarter = __re226.chooseStarter;
+__exports.walkStep = __re226.walkStep;
+__exports.walkUntilEncounter = __re226.walkUntilEncounter;
+__exports.visitHealersHall = __re226.visitHealersHall;
+__exports.healAtLocation = __re226.healAtLocation;
+__exports.buyItem = __re226.buyItem;
+__exports.sellItem = __re226.sellItem;
+__exports.useDraught = __re226.useDraught;
+__exports.useSalve = __re226.useSalve;
+__exports.visitReedCuttersGuild = __re226.visitReedCuttersGuild;
+__exports.visitGullhavenHarbor = __re226.visitGullhavenHarbor;
+__exports.visitRodKeeper = __re226.visitRodKeeper;
+__exports.takeTidewaterFerry = __re226.takeTidewaterFerry;
+__exports.visitIronholtSmiths = __re226.visitIronholtSmiths;
+__exports.inspectMineHead = __re226.inspectMineHead;
+__exports.visitGraveyardWatch = __re226.visitGraveyardWatch;
+__exports.visitNameKeeper = __re226.visitNameKeeper;
+__exports.renameMonster = __re226.renameMonster;
+__exports.visitFrozenMere = __re226.visitFrozenMere;
+__exports.visitWinterStores = __re226.visitWinterStores;
+__exports.visitBeaconTower = __re226.visitBeaconTower;
+__exports.visitCrestRegistry = __re226.visitCrestRegistry;
+__exports.inspectCourtOfFour = __re226.inspectCourtOfFour;
+__exports.challengeCourtMember = __re226.challengeCourtMember;
+__exports.inspectHighTamer = __re226.inspectHighTamer;
+__exports.challengeHighTamer = __re226.challengeHighTamer;
+__exports.takeRoyalCoachHome = __re226.takeRoyalCoachHome;
+__exports.takeRoyalCoachToCrownspire = __re226.takeRoyalCoachToCrownspire;
+__exports.inspectBindingHollow = __re226.inspectBindingHollow;
+__exports.beginBindingRite = __re226.beginBindingRite;
+__exports.inspectHollowbrookWalls = __re226.inspectHollowbrookWalls;
+__exports.inspectWardenGate = __re226.inspectWardenGate;
+__exports.challengeWarden = __re226.challengeWarden;
+__exports.runDemoEnding = __re226.runDemoEnding;
+__exports.runFinalEnding = __re226.runFinalEnding;
+__exports.isRabbitJobCompleted = __re226.isRabbitJobCompleted;
+__exports.talkToFarmer = __re226.talkToFarmer;
+__exports.startRabbitJob = __re226.startRabbitJob;
+__exports.advanceRabbitJob = __re226.advanceRabbitJob;
+__exports.depositToStorage = __re226.depositToStorage;
+__exports.withdrawFromStorage = __re226.withdrawFromStorage;
+__exports.swapPartyAndStorage = __re226.swapPartyAndStorage;
+__exports.describeStorage = __re226.describeStorage;
 
 });
 
@@ -18571,6 +27892,292 @@ const MARKET_CATALOG = Object.freeze({
       description: 'A bitter green apothecary salve that clears poison, paralysis, sleep, frost, or burn from a conscious monster.',
     }),
   ]),
+  gullhaven: Object.freeze([
+    Object.freeze({
+      id: 'clay',
+      aliases: ['clay', 'clay-seal', 'clay seal'],
+      name: 'Clay Seal',
+      pluralName: 'Clay Seals',
+      kind: 'seal',
+      sealTier: 'clay',
+      price: 100,
+      description: 'A humble baked-clay binding disc carried by every travelling tamer.',
+    }),
+    Object.freeze({
+      id: 'iron',
+      aliases: ['iron', 'iron-seal', 'iron seal'],
+      name: 'Iron Seal',
+      pluralName: 'Iron Seals',
+      kind: 'seal',
+      sealTier: 'iron',
+      price: 250,
+      description: 'A sturdy engraved iron binding disc forged for tougher wild monsters.',
+    }),
+    Object.freeze({
+      id: 'draught',
+      aliases: ['draught', 'healing-draught', 'healing draught'],
+      name: 'Draught',
+      pluralName: 'Draughts',
+      kind: 'item',
+      itemKey: 'draught',
+      healAmount: 20,
+      price: 100,
+      description: 'A stoppered herbal draught that restores 20 health to a wounded monster.',
+    }),
+    Object.freeze({
+      id: 'salve',
+      aliases: ['salve', 'apothecary-salve', 'apothecary salve', 'remedy', 'status-remedy', 'status remedy'],
+      name: 'Apothecary Salve',
+      pluralName: 'Apothecary Salves',
+      kind: 'item',
+      itemKey: 'salve',
+      curesStatus: true,
+      price: 120,
+      description: 'A bitter green apothecary salve that clears poison, paralysis, sleep, frost, or burn from a conscious monster.',
+    }),
+  ]),
+  ironholt: Object.freeze([
+    Object.freeze({
+      id: 'clay',
+      aliases: ['clay', 'clay-seal', 'clay seal'],
+      name: 'Clay Seal',
+      pluralName: 'Clay Seals',
+      kind: 'seal',
+      sealTier: 'clay',
+      price: 100,
+      description: 'A humble baked-clay binding disc carried by every travelling tamer.',
+    }),
+    Object.freeze({
+      id: 'iron',
+      aliases: ['iron', 'iron-seal', 'iron seal'],
+      name: 'Iron Seal',
+      pluralName: 'Iron Seals',
+      kind: 'seal',
+      sealTier: 'iron',
+      price: 250,
+      description: 'A sturdy engraved iron binding disc forged for tougher wild monsters.',
+    }),
+    Object.freeze({
+      id: 'draught',
+      aliases: ['draught', 'healing-draught', 'healing draught'],
+      name: 'Draught',
+      pluralName: 'Draughts',
+      kind: 'item',
+      itemKey: 'draught',
+      healAmount: 20,
+      price: 100,
+      description: 'A stoppered herbal draught that restores 20 health to a wounded monster.',
+    }),
+    Object.freeze({
+      id: 'salve',
+      aliases: ['salve', 'apothecary-salve', 'apothecary salve', 'remedy', 'status-remedy', 'status remedy'],
+      name: 'Apothecary Salve',
+      pluralName: 'Apothecary Salves',
+      kind: 'item',
+      itemKey: 'salve',
+      curesStatus: true,
+      price: 120,
+      description: 'A bitter green apothecary salve that clears poison, paralysis, sleep, frost, or burn from a conscious monster.',
+    }),
+  ]),
+  barrowgate: Object.freeze([
+    Object.freeze({
+      id: 'clay',
+      aliases: ['clay', 'clay-seal', 'clay seal'],
+      name: 'Clay Seal',
+      pluralName: 'Clay Seals',
+      kind: 'seal',
+      sealTier: 'clay',
+      price: 100,
+      description: 'A humble baked-clay binding disc carried by every travelling tamer.',
+    }),
+    Object.freeze({
+      id: 'iron',
+      aliases: ['iron', 'iron-seal', 'iron seal'],
+      name: 'Iron Seal',
+      pluralName: 'Iron Seals',
+      kind: 'seal',
+      sealTier: 'iron',
+      price: 250,
+      description: 'A sturdy engraved iron binding disc forged for tougher wild monsters.',
+    }),
+    Object.freeze({
+      id: 'draught',
+      aliases: ['draught', 'healing-draught', 'healing draught'],
+      name: 'Draught',
+      pluralName: 'Draughts',
+      kind: 'item',
+      itemKey: 'draught',
+      healAmount: 20,
+      price: 100,
+      description: 'A stoppered herbal draught that restores 20 health to a wounded monster.',
+    }),
+    Object.freeze({
+      id: 'salve',
+      aliases: ['salve', 'apothecary-salve', 'apothecary salve', 'remedy', 'status-remedy', 'status remedy'],
+      name: 'Apothecary Salve',
+      pluralName: 'Apothecary Salves',
+      kind: 'item',
+      itemKey: 'salve',
+      curesStatus: true,
+      price: 120,
+      description: 'A bitter green apothecary salve that clears poison, paralysis, sleep, frost, or burn from a conscious monster.',
+    }),
+  ]),
+  frostmere: Object.freeze([
+    Object.freeze({
+      id: 'clay',
+      aliases: ['clay', 'clay-seal', 'clay seal'],
+      name: 'Clay Seal',
+      pluralName: 'Clay Seals',
+      kind: 'seal',
+      sealTier: 'clay',
+      price: 100,
+      description: 'A humble baked-clay binding disc carried by every travelling tamer.',
+    }),
+    Object.freeze({
+      id: 'iron',
+      aliases: ['iron', 'iron-seal', 'iron seal'],
+      name: 'Iron Seal',
+      pluralName: 'Iron Seals',
+      kind: 'seal',
+      sealTier: 'iron',
+      price: 250,
+      description: 'A sturdy engraved iron binding disc forged for tougher wild monsters.',
+    }),
+    Object.freeze({
+      id: 'draught',
+      aliases: ['draught', 'healing-draught', 'healing draught'],
+      name: 'Draught',
+      pluralName: 'Draughts',
+      kind: 'item',
+      itemKey: 'draught',
+      healAmount: 20,
+      price: 100,
+      description: 'A stoppered herbal draught that restores 20 health to a wounded monster.',
+    }),
+    Object.freeze({
+      id: 'salve',
+      aliases: ['salve', 'apothecary-salve', 'apothecary salve', 'remedy', 'status-remedy', 'status remedy'],
+      name: 'Apothecary Salve',
+      pluralName: 'Apothecary Salves',
+      kind: 'item',
+      itemKey: 'salve',
+      curesStatus: true,
+      price: 120,
+      description: 'A bitter green apothecary salve that clears poison, paralysis, sleep, frost, or burn from a conscious monster.',
+    }),
+  ]),
+  // Kingsreach carries the best stock in the first country, including Silver Seals.
+  kingsreach: Object.freeze([
+    Object.freeze({
+      id: 'clay',
+      aliases: ['clay', 'clay-seal', 'clay seal'],
+      name: 'Clay Seal',
+      pluralName: 'Clay Seals',
+      kind: 'seal',
+      sealTier: 'clay',
+      price: 100,
+      description: 'A humble baked-clay binding disc carried by every travelling tamer.',
+    }),
+    Object.freeze({
+      id: 'iron',
+      aliases: ['iron', 'iron-seal', 'iron seal'],
+      name: 'Iron Seal',
+      pluralName: 'Iron Seals',
+      kind: 'seal',
+      sealTier: 'iron',
+      price: 250,
+      description: 'A sturdy engraved iron binding disc forged for tougher wild monsters.',
+    }),
+    Object.freeze({
+      id: 'silver',
+      aliases: ['silver', 'silver-seal', 'silver seal'],
+      name: 'Silver Seal',
+      pluralName: 'Silver Seals',
+      kind: 'seal',
+      sealTier: 'silver',
+      price: 500,
+      description: 'A finely engraved silver binding disc prized by veteran tamers on the road to Crownspire.',
+    }),
+    Object.freeze({
+      id: 'draught',
+      aliases: ['draught', 'healing-draught', 'healing draught'],
+      name: 'Draught',
+      pluralName: 'Draughts',
+      kind: 'item',
+      itemKey: 'draught',
+      healAmount: 20,
+      price: 100,
+      description: 'A stoppered herbal draught that restores 20 health to a wounded monster.',
+    }),
+    Object.freeze({
+      id: 'salve',
+      aliases: ['salve', 'apothecary-salve', 'apothecary salve', 'remedy', 'status-remedy', 'status remedy'],
+      name: 'Apothecary Salve',
+      pluralName: 'Apothecary Salves',
+      kind: 'item',
+      itemKey: 'salve',
+      curesStatus: true,
+      price: 120,
+      description: 'A bitter green apothecary salve that clears poison, paralysis, sleep, frost, or burn from a conscious monster.',
+    }),
+  ]),
+  // Crownspire Court Market carries the best stock in the first country, including Silver Seals.
+  crownspire: Object.freeze([
+    Object.freeze({
+      id: 'clay',
+      aliases: ['clay', 'clay-seal', 'clay seal'],
+      name: 'Clay Seal',
+      pluralName: 'Clay Seals',
+      kind: 'seal',
+      sealTier: 'clay',
+      price: 100,
+      description: 'A humble baked-clay binding disc carried by every travelling tamer.',
+    }),
+    Object.freeze({
+      id: 'iron',
+      aliases: ['iron', 'iron-seal', 'iron seal'],
+      name: 'Iron Seal',
+      pluralName: 'Iron Seals',
+      kind: 'seal',
+      sealTier: 'iron',
+      price: 250,
+      description: 'A sturdy engraved iron binding disc forged for tougher wild monsters.',
+    }),
+    Object.freeze({
+      id: 'silver',
+      aliases: ['silver', 'silver-seal', 'silver seal'],
+      name: 'Silver Seal',
+      pluralName: 'Silver Seals',
+      kind: 'seal',
+      sealTier: 'silver',
+      price: 500,
+      description: 'A finely engraved silver binding disc supplied by the royal court armory of Crownspire.',
+    }),
+    Object.freeze({
+      id: 'draught',
+      aliases: ['draught', 'healing-draught', 'healing draught'],
+      name: 'Draught',
+      pluralName: 'Draughts',
+      kind: 'item',
+      itemKey: 'draught',
+      healAmount: 20,
+      price: 100,
+      description: 'A stoppered herbal draught that restores 20 health to a wounded monster.',
+    }),
+    Object.freeze({
+      id: 'salve',
+      aliases: ['salve', 'apothecary-salve', 'apothecary salve', 'remedy', 'status-remedy', 'status remedy'],
+      name: 'Apothecary Salve',
+      pluralName: 'Apothecary Salves',
+      kind: 'item',
+      itemKey: 'salve',
+      curesStatus: true,
+      price: 120,
+      description: 'A bitter green apothecary salve that clears poison, paralysis, sleep, frost, or burn from a conscious monster.',
+    }),
+  ]),
 });
 
 const WARDENS = Object.freeze({
@@ -18635,6 +28242,183 @@ const WARDENS = Object.freeze({
       'warden_thornbury_defeated',
     ]),
   }),
+  'severin-quill': Object.freeze({
+    id: 'severin-quill',
+    name: 'Severin Quill',
+    title: 'Warden of the Ashen Coast',
+    townId: 'gullhaven',
+    specialty: 'Water/Flying',
+    crestId: 'tide',
+    crestName: 'Tide Crest',
+    pageId: 'page-4',
+    pageName: 'Fourth Binding Page',
+    defeatedFlag: 'wardenQuillDefeated',
+    defeatedFlagAliases: Object.freeze([
+      'wardenQuillDefeated',
+      'severinQuillDefeated',
+      'wardenGullhavenDefeated',
+      'gullhavenWardenDefeated',
+      'warden_severin_quill_defeated',
+      'warden_gullhaven_defeated',
+    ]),
+  }),
+  'tam-aldercroft': Object.freeze({
+    id: 'tam-aldercroft',
+    name: 'Tam Aldercroft',
+    title: 'Warden of the Mill Towns',
+    townId: 'ironholt',
+    specialty: 'Ground/Rock',
+    crestId: 'deep',
+    crestName: 'Deep Crest',
+    pageId: 'page-5',
+    pageName: 'Fifth Binding Page',
+    defeatedFlag: 'wardenAldercroftDefeated',
+    defeatedFlagAliases: Object.freeze([
+      'wardenAldercroftDefeated',
+      'tamAldercroftDefeated',
+      'wardenIronholtDefeated',
+      'ironholtWardenDefeated',
+      'warden_tam_aldercroft_defeated',
+      'warden_ironholt_defeated',
+    ]),
+  }),
+  'ysolt-marrow': Object.freeze({
+    id: 'ysolt-marrow',
+    name: 'Ysolt Marrow',
+    title: 'Warden of the Barrow Downs',
+    townId: 'barrowgate',
+    specialty: 'Ghost',
+    crestId: 'barrow',
+    crestName: 'Barrow Crest',
+    pageId: 'page-6',
+    pageName: 'Sixth Binding Page',
+    defeatedFlag: 'wardenMarrowDefeated',
+    defeatedFlagAliases: Object.freeze([
+      'wardenMarrowDefeated',
+      'ysoltMarrowDefeated',
+      'wardenBarrowgateDefeated',
+      'barrowgateWardenDefeated',
+      'warden_ysolt_marrow_defeated',
+      'warden_barrowgate_defeated',
+    ]),
+  }),
+  'odile-brandt': Object.freeze({
+    id: 'odile-brandt',
+    name: 'Odile Brandt',
+    title: 'Warden of the Snows',
+    townId: 'frostmere',
+    specialty: 'Ice',
+    crestId: 'frost',
+    crestName: 'Frost Crest',
+    pageId: 'page-7',
+    pageName: 'Seventh Binding Page',
+    defeatedFlag: 'wardenBrandtDefeated',
+    defeatedFlagAliases: Object.freeze([
+      'wardenBrandtDefeated',
+      'odileBrandtDefeated',
+      'wardenFrostmereDefeated',
+      'frostmereWardenDefeated',
+      'warden_odile_brandt_defeated',
+      'warden_frostmere_defeated',
+    ]),
+  }),
+  'ruprecht-hallow': Object.freeze({
+    id: 'ruprecht-hallow',
+    name: 'Ruprecht Hallow',
+    title: 'Warden of the Border Marches',
+    townId: 'kingsreach',
+    specialty: 'Dragon',
+    crestId: 'dragon',
+    crestName: 'Dragon Crest',
+    pageId: 'page-8',
+    pageName: 'Eighth Binding Page',
+    defeatedFlag: 'wardenHallowDefeated',
+    defeatedFlagAliases: Object.freeze([
+      'wardenHallowDefeated',
+      'ruprechtHallowDefeated',
+      'wardenKingsreachDefeated',
+      'kingsreachWardenDefeated',
+      'warden_ruprecht_hallow_defeated',
+      'warden_kingsreach_defeated',
+    ]),
+  }),
+});
+
+const REQUIRED_CREST_IDS = Object.freeze([
+  'stone',
+  'fen',
+  'thorn',
+  'tide',
+  'deep',
+  'barrow',
+  'frost',
+  'dragon',
+]);
+
+// Stage 5: The Court of Four & High Tamer of the Crown (builder-composed names & parties — flagged for Nick's ruling).
+const COURT_ORDER = Object.freeze([
+  'berengar-ash',
+  'isolde-ironhand',
+  'corvus-hale',
+  'vespera-thorne',
+]);
+
+const COURT_OF_FOUR = Object.freeze({
+  'berengar-ash': Object.freeze({
+    id: 'berengar-ash',
+    order: 1,
+    name: 'Lord Berengar Ash',
+    title: 'Master of the Hearth',
+    townId: 'crownspire',
+    specialty: 'Fire',
+    pronoun: 'his',
+    defeatedFlag: 'courtBerengarDefeated',
+    defeatedFlagAliases: Object.freeze(['courtBerengarDefeated', 'court1Defeated']),
+  }),
+  'isolde-ironhand': Object.freeze({
+    id: 'isolde-ironhand',
+    order: 2,
+    name: 'Dame Isolde Ironhand',
+    title: 'Marshal of the Lists',
+    townId: 'crownspire',
+    specialty: 'Fighting',
+    pronoun: 'her',
+    defeatedFlag: 'courtIsoldeDefeated',
+    defeatedFlagAliases: Object.freeze(['courtIsoldeDefeated', 'court2Defeated']),
+  }),
+  'corvus-hale': Object.freeze({
+    id: 'corvus-hale',
+    order: 3,
+    name: 'Magister Corvus Hale',
+    title: 'Keeper of the Codex',
+    townId: 'crownspire',
+    specialty: 'Psychic',
+    pronoun: 'his',
+    defeatedFlag: 'courtCorvusDefeated',
+    defeatedFlagAliases: Object.freeze(['courtCorvusDefeated', 'court3Defeated']),
+  }),
+  'vespera-thorne': Object.freeze({
+    id: 'vespera-thorne',
+    order: 4,
+    name: 'Lady Vespera Thorne',
+    title: 'Mistress of Blight',
+    townId: 'crownspire',
+    specialty: 'Poison',
+    pronoun: 'her',
+    defeatedFlag: 'courtVesperaDefeated',
+    defeatedFlagAliases: Object.freeze(['courtVesperaDefeated', 'court4Defeated']),
+  }),
+});
+
+const HIGH_TAMER = Object.freeze({
+  id: 'godfrey-vane',
+  name: 'High Tamer Godfrey Vane',
+  title: 'High Tamer of the Crown',
+  townId: 'crownspire',
+  specialty: 'Mixed Elite',
+  pronoun: 'his',
+  defeatedFlag: 'highTamerDefeated',
+  defeatedFlagAliases: Object.freeze(['highTamerDefeated', 'godfreyVaneDefeated']),
 });
 
 // Node graph: Hollowbrook <-> Lodge <-> Miller's Road <-> Stonebridge,
@@ -18649,7 +28433,7 @@ const PLACES = Object.freeze({
     hasStorage: true,
     hasMarket: true,
     marketName: 'the Hollowbrook village stall',
-    neighbors: Object.freeze(['lodge']),
+    neighbors: Object.freeze(['lodge', 'binding-hollow']),
     services: Object.freeze(['home-rest', 'village-healer', 'storage', 'market']),
     description:
       'Hollowbrook is your small, unwalled home village nestled beneath the hills where the Binding Hollow lies, where a single cottage stall sells seals and draughts to travellers.',
@@ -18778,12 +28562,335 @@ const PLACES = Object.freeze({
     hasMarket: true,
     marketName: 'Thornbury Market Square and Apothecary',
     wardenId: 'cassian-vole',
-    neighbors: Object.freeze(['thornwilds']),
+    neighbors: Object.freeze(['thornwilds', 'salt-road']),
     services: Object.freeze(['healers-hall', 'market-square', 'apothecary', 'warden-gate', 'storage']),
     description:
       "Thornbury is a walled town at the edge of the King's Wood, home to a healer's hall, a market square with its apothecary of status remedies, the hedge courts, and Warden Cassian Vole's gate.",
     arrivalText:
       "You pass beneath the thorn-carved arch into Thornbury, safe within its walls and the scent of the apothecary's drying herbs.",
+  }),
+  'salt-road': Object.freeze({
+    id: 'salt-road',
+    name: 'The Salt Road',
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'salt-road',
+    neighbors: Object.freeze(['thornbury', 'gullhaven']),
+    services: Object.freeze(['walk']),
+    description:
+      'The Salt Road winds north along sea cliffs and salt-marsh pools between Thornbury and the walled harbor of Gullhaven, swept by brisk sea wind and wheeling gulls.',
+    arrivalText:
+      'You step onto The Salt Road, where sea spray stings the air and wild monsters prowl the salt-marsh pools.',
+  }),
+  gullhaven: Object.freeze({
+    id: 'gullhaven',
+    name: 'Gullhaven',
+    safe: true,
+    isTown: true,
+    dangerZone: false,
+    hasStorage: true,
+    hasMarket: true,
+    marketName: 'Gullhaven Market Square',
+    wardenId: 'severin-quill',
+    neighbors: Object.freeze(['salt-road', 'tidewater', 'iron-road']),
+    services: Object.freeze([
+      'healers-hall',
+      'market-square',
+      'harbor',
+      'ferry',
+      'rod-keeper',
+      'warden-gate',
+      'storage',
+    ]),
+    description:
+      "Gullhaven is a walled coastal harbor town of stone quays and salt-bleached timber, home to a healer's hall, a market square, the harbor with its ferry to The Tidewater and the rod-keeper's quay, and Warden Severin Quill's gate.",
+    arrivalText:
+      "You pass beneath the tide-carved sea gate into Gullhaven, safe within its walls while gulls cry over the harbor below.",
+  }),
+  tidewater: Object.freeze({
+    id: 'tidewater',
+    name: 'The Tidewater',
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    isWaterZone: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'tidewater',
+    neighbors: Object.freeze(['gullhaven']),
+    services: Object.freeze(['walk', 'ferry']),
+    description:
+      "The Tidewater stretches across Gullhaven's rocky shoals and rolling green shallows, where sea monsters rise beside the ferry lane and deeper shapes move beneath the swells.",
+    arrivalText:
+      'You step onto the rocking ferry deck above The Tidewater, where cold salt swells wash over the shoals and wild water monsters watch from below.',
+  }),
+  'iron-road': Object.freeze({
+    id: 'iron-road',
+    name: 'The Iron Road',
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'iron-road',
+    neighbors: Object.freeze(['gullhaven', 'ironholt']),
+    services: Object.freeze(['walk']),
+    description:
+      'The Iron Road climbs from the coast into dark stone hills veined with ore between Gullhaven and Ironholt, where woken iron things and hill beasts stalk the rutted cart track.',
+    arrivalText:
+      'You step onto The Iron Road, where red iron-stained gravel crunches underfoot and wild monsters prowl the stony ridges.',
+  }),
+  ironholt: Object.freeze({
+    id: 'ironholt',
+    name: 'Ironholt',
+    safe: true,
+    isTown: true,
+    dangerZone: false,
+    hasStorage: true,
+    hasMarket: true,
+    marketName: 'Ironholt Market Square',
+    wardenId: 'tam-aldercroft',
+    neighbors: Object.freeze(['iron-road', 'mine-head', 'ashen-downs']),
+    services: Object.freeze([
+      'healers-hall',
+      'market-square',
+      'smiths',
+      'mine-head',
+      'warden-gate',
+      'storage',
+    ]),
+    description:
+      "Ironholt is a stout walled mining town ringed by smoking forges and quarry ledges, home to a healer's hall, a market square, the smiths' yards, the mine head above the Kobold Deep, and Warden Tam Aldercroft's gate.",
+    arrivalText:
+      "You pass through the iron-bound gate into Ironholt, safe inside its dark stone walls as hammer-blows ring from the smiths' yards.",
+  }),
+  'mine-head': Object.freeze({
+    id: 'mine-head',
+    name: 'The Ironholt Mine Head',
+    safe: true,
+    isTown: false,
+    dangerZone: false,
+    hasStorage: false,
+    hasMarket: false,
+    neighbors: Object.freeze(['ironholt', 'kobold-deep']),
+    services: Object.freeze(['mine-head-entrance']),
+    description:
+      'The Ironholt Mine Head stands beneath a heavy oak pit-frame above the black shaft of The Kobold Deep, where oil lanterns sway beside the iron hoist cage.',
+    arrivalText:
+      'You walk down the slate path to The Ironholt Mine Head, where cool subterranean air rises from the timbered mouth of The Kobold Deep.',
+  }),
+  'kobold-deep': Object.freeze({
+    id: 'kobold-deep',
+    name: 'The Kobold Deep',
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    isDungeon: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'kobold-deep',
+    neighbors: Object.freeze(['mine-head']),
+    services: Object.freeze(['walk']),
+    description:
+      'The Kobold Deep is a echoing labyrinth of timbered mine galleries beneath Ironholt, where Knockers tap in the dark and abandoned chests snap among forgotten ore carts.',
+    arrivalText:
+      'You step out of the iron hoist cage into The Kobold Deep, where lantern light barely reaches the damp rock walls and wild subterranean monsters stir in the dark.',
+  }),
+  'ashen-downs': Object.freeze({
+    id: 'ashen-downs',
+    name: 'The Ashen Downs',
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'ashen-downs',
+    neighbors: Object.freeze(['ironholt', 'barrowgate']),
+    services: Object.freeze(['walk']),
+    description:
+      'The Ashen Downs roll north in blackened heath and scorched heather between Ironholt and Barrowgate, where cinders drift across the road and hellhounds prowl at dusk.',
+    arrivalText:
+      'You step onto The Ashen Downs, where grey soot rises from your boots and fierce wild monsters prowl the burned hills.',
+  }),
+  barrowgate: Object.freeze({
+    id: 'barrowgate',
+    name: 'Barrowgate',
+    safe: true,
+    isTown: true,
+    dangerZone: false,
+    hasStorage: true,
+    hasMarket: true,
+    marketName: 'Barrowgate Market Square',
+    wardenId: 'ysolt-marrow',
+    neighbors: Object.freeze(['ashen-downs', 'fields-of-the-dead', 'white-waste']),
+    services: Object.freeze([
+      'healers-hall',
+      'market-square',
+      'name-keeper',
+      'graveyard-watch',
+      'warden-gate',
+      'storage',
+    ]),
+    description:
+      "Barrowgate is a quiet walled town of pale limestone perched beside the ancient barrows, home to a healer's hall, a market square, the name-keeper's hall, the graveyard watch above The Fields of the Dead, and Warden Ysolt Marrow's gate.",
+    arrivalText:
+      "You pass beneath the lantern-hung arch into Barrowgate, safe inside its pale stone walls while the graveyard watch keeps vigil over the barrows beyond.",
+  }),
+  'fields-of-the-dead': Object.freeze({
+    id: 'fields-of-the-dead',
+    name: 'The Fields of the Dead',
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    isDungeon: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'fields-of-the-dead',
+    neighbors: Object.freeze(['barrowgate']),
+    services: Object.freeze(['walk']),
+    description:
+      "The Fields of the Dead stretch beyond Barrowgate's outer wall across mist-wrapped burial mounds and weathered headstones, where restless spirits and ghouls walk among the graves.",
+    arrivalText:
+      "You slip through the iron postern at Barrowgate's wall into The Fields of the Dead, where cold mist coils around sunken headstones and restless dead stir in the dark.",
+  }),
+  'white-waste': Object.freeze({
+    id: 'white-waste',
+    name: 'The White Waste',
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'white-waste',
+    neighbors: Object.freeze(['barrowgate', 'frostmere']),
+    services: Object.freeze(['walk']),
+    description:
+      'The White Waste stretches north across wind-scoured snowdrifts and ice-crusted pines between Barrowgate and Frostmere, where wide tracks cross the snow ahead of you.',
+    arrivalText:
+      'You step out onto The White Waste, where bitter sleet stings your cheeks and unfamiliar tracks wind through the deep snow.',
+  }),
+  frostmere: Object.freeze({
+    id: 'frostmere',
+    name: 'Frostmere',
+    safe: true,
+    isTown: true,
+    dangerZone: false,
+    hasStorage: true,
+    hasMarket: true,
+    marketName: 'Frostmere Market Square',
+    wardenId: 'odile-brandt',
+    neighbors: Object.freeze(['white-waste', 'kings-road']),
+    services: Object.freeze([
+      'healers-hall',
+      'market-square',
+      'frozen-mere',
+      'winter-stores',
+      'beacon-tower',
+      'warden-gate',
+      'storage',
+    ]),
+    description:
+      "Frostmere is a high-walled northern town built beside a wind-scoured frozen mere, home to a healer's hall, a market square, the frozen mere quay, the vaulted winter stores, the beacon tower, and Warden Odile Brandt's gate.",
+    arrivalText:
+      'You pass beneath the frost-rimed timber gate into Frostmere, safe within its stone walls while peat smoke rises from steep shingled roofs.',
+  }),
+  'kings-road': Object.freeze({
+    id: 'kings-road',
+    name: "The King's Road",
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'kings-road',
+    neighbors: Object.freeze(['frostmere', 'kingsreach']),
+    services: Object.freeze(['walk']),
+    description:
+      "The King's Road runs broad and cobbled between Frostmere and Kingsreach, flanked by royal mile-pillars and snow-dusted oaks, yet fierce wild monsters still stalk its verges.",
+    arrivalText:
+      "You step onto The King's Road, where broad royal cobbles wind north beneath weathered milestones and untamed monsters watch from the treeline.",
+  }),
+  kingsreach: Object.freeze({
+    id: 'kingsreach',
+    name: 'Kingsreach',
+    safe: true,
+    isTown: true,
+    dangerZone: false,
+    hasStorage: true,
+    hasMarket: true,
+    marketName: 'Kingsreach Market Square',
+    wardenId: 'ruprecht-hallow',
+    neighbors: Object.freeze(['kings-road', 'long-stair']),
+    services: Object.freeze([
+      'healers-hall',
+      'market-square',
+      'crest-registry',
+      'warden-gate',
+      'storage',
+    ]),
+    description:
+      "Kingsreach is the great frontier citadel at the foot of the high peaks, home to a healer's hall, the finest market square in the first country, the royal Crest Registry, and Warden Ruprecht Hallow's gate before the iron arch of The Long Stair.",
+    arrivalText:
+      'You pass beneath the bannered stone arch into Kingsreach, where royal watchmen guard the walls and the high peaks of Crownspire gleam above the northern gate.',
+  }),
+  'long-stair': Object.freeze({
+    id: 'long-stair',
+    name: 'The Long Stair',
+    safe: false,
+    isTown: false,
+    dangerZone: true,
+    isDungeon: true,
+    hasStorage: false,
+    hasMarket: false,
+    encounterZoneId: 'long-stair',
+    neighbors: Object.freeze(['kingsreach', 'crownspire']),
+    services: Object.freeze(['walk']),
+    description:
+      'The Long Stair climbs in switchbacks of hewn mountain granite between the Crest Gate of Kingsreach and the summit walls of Crownspire, where the mightiest wild monsters in the first country walk by right.',
+    arrivalText:
+      'You pass beyond the Crest Gate onto The Long Stair, where cold mountain wind sweeps the stone steps and ancient monsters prowl the cliffside pass.',
+  }),
+  crownspire: Object.freeze({
+    id: 'crownspire',
+    name: 'Crownspire',
+    safe: true,
+    isTown: true,
+    dangerZone: false,
+    hasStorage: true,
+    hasMarket: true,
+    marketName: 'Crownspire Court Market',
+    neighbors: Object.freeze(['long-stair']),
+    services: Object.freeze([
+      'healers-hall',
+      'market-square',
+      'court-of-four',
+      'high-tamer',
+      'royal-coach',
+      'storage',
+    ]),
+    description:
+      "Crownspire is the walled royal capital crowning the summit above The Long Stair, home to the Court Infirmary, the Court Market with the realm's finest stock, the Hall of the Court of Four, the summit terrace of the High Tamer of the Crown, and the royal vault.",
+    arrivalText:
+      "You pass beneath Crownspire's soaring royal gate into the summit capital, safe inside its white limestone walls while crimson banners snap in the mountain wind.",
+  }),
+  'binding-hollow': Object.freeze({
+    id: 'binding-hollow',
+    name: 'The Binding Hollow',
+    safe: true,
+    isTown: false,
+    dangerZone: false,
+    isStorySite: true,
+    hasStorage: false,
+    hasMarket: false,
+    neighbors: Object.freeze(['hollowbrook']),
+    services: Object.freeze(['binding-rite']),
+    description:
+      'The Binding Hollow is a sunken ring of ancient ward-stones hidden in the quiet hills behind Hollowbrook, where the first tamers bound the Bound One beneath the earth a century ago.',
+    arrivalText:
+      'You step past the weathered outer ward-stones into The Binding Hollow, where cool hill wind dies away around the sunken stone ring.',
   }),
 });
 
@@ -18797,6 +28904,23 @@ const PLACE_ORDER = Object.freeze([
   'marshgate',
   'thornwilds',
   'thornbury',
+  'salt-road',
+  'gullhaven',
+  'tidewater',
+  'iron-road',
+  'ironholt',
+  'mine-head',
+  'kobold-deep',
+  'ashen-downs',
+  'barrowgate',
+  'fields-of-the-dead',
+  'white-waste',
+  'frostmere',
+  'kings-road',
+  'kingsreach',
+  'long-stair',
+  'crownspire',
+  'binding-hollow',
 ]);
 
 function getPlace(locationId) {
@@ -18828,6 +28952,10 @@ __exports.RABBIT_JOB = RABBIT_JOB;
 __exports.STARTERS = STARTERS;
 __exports.MARKET_CATALOG = MARKET_CATALOG;
 __exports.WARDENS = WARDENS;
+__exports.REQUIRED_CREST_IDS = REQUIRED_CREST_IDS;
+__exports.COURT_ORDER = COURT_ORDER;
+__exports.COURT_OF_FOUR = COURT_OF_FOUR;
+__exports.HIGH_TAMER = HIGH_TAMER;
 __exports.PLACES = PLACES;
 __exports.PLACE_ORDER = PLACE_ORDER;
 __exports.getPlace = getPlace;
@@ -18862,11 +28990,29 @@ const {
 } = __require("world/encounters-z1.js");
 const { Z2_FENWICK_FOREST } = __require("world/encounters-z2.js");
 const { Z3_THORNWILDS } = __require("world/encounters-z3.js");
+const { Z4_SALT_ROAD } = __require("world/encounters-z4.js");
+const { Z5_TIDEWATER } = __require("world/encounters-z5.js");
+const { Z6_IRON_ROAD } = __require("world/encounters-z6.js");
+const { Z7_KOBOLD_DEEP } = __require("world/encounters-z7.js");
+const { Z8_ASHEN_DOWNS } = __require("world/encounters-z8.js");
+const { Z9_FIELDS_OF_THE_DEAD } = __require("world/encounters-z9.js");
+const { Z10_WHITE_WASTE } = __require("world/encounters-z10.js");
+const { Z11_KINGS_ROAD } = __require("world/encounters-z11.js");
+const { Z12_LONG_STAIR } = __require("world/encounters-z12.js");
 
 const ENCOUNTER_TABLES = Object.freeze({
   'millers-road': Z1_MILLERS_ROAD,
   'fenwick-forest': Z2_FENWICK_FOREST,
   thornwilds: Z3_THORNWILDS,
+  'salt-road': Z4_SALT_ROAD,
+  tidewater: Z5_TIDEWATER,
+  'iron-road': Z6_IRON_ROAD,
+  'kobold-deep': Z7_KOBOLD_DEEP,
+  'ashen-downs': Z8_ASHEN_DOWNS,
+  'fields-of-the-dead': Z9_FIELDS_OF_THE_DEAD,
+  'white-waste': Z10_WHITE_WASTE,
+  'kings-road': Z11_KINGS_ROAD,
+  'long-stair': Z12_LONG_STAIR,
 });
 
 function getEncounterTable(zoneId) {
@@ -18874,13 +29020,17 @@ function getEncounterTable(zoneId) {
   return ENCOUNTER_TABLES[zoneId] || null;
 }
 const {
+  COURT_OF_FOUR,
+  COURT_ORDER,
   HEALERS_HALL_FEE,
+  HIGH_TAMER,
   LESSON_GIFT,
   LODGE_GIFT,
   MARKET_CATALOG,
   MAX_PARTY_SIZE,
   PLACES,
   RABBIT_JOB,
+  REQUIRED_CREST_IDS,
   STARTER_LEVEL,
   STARTERS,
   WARDENS,
@@ -18914,6 +29064,78 @@ const THORNWILDS_QUIET_LINES = Object.freeze([
   'Dry leaves skitter over cracked flagstones half-swallowed by creeping roots.',
 ]);
 
+const SALT_ROAD_QUIET_LINES = Object.freeze([
+  'You walk along The Salt Road while sea wind drives white mist across the coastal grass.',
+  'Gulls wheel overhead and drop shells onto the limestone verge, leaving the track quiet for now.',
+  'Brackish salt-marsh pools ripple beside the road as the tide draws back below the cliffs.',
+  'Salt-crusted mileposts lean in the gale while nothing steps out from the reeds.',
+  'You pause on a chalk rise overlooking the grey sea, hearing only surf and crying gulls.',
+]);
+
+const TIDEWATER_QUIET_LINES = Object.freeze([
+  'Green salt swells slap against the ferry hull as you drift over the shoals of The Tidewater.',
+  'A dark ribbon of kelp shifts beneath the water, then sinks away without a ripple.',
+  'Cold sea spray beads on the gunwale while gulls follow the ferry wake across the shallows.',
+  'Silver minnows scatter around a submerged reef as the tide pulls steadily seaward.',
+  'The ferryman steadies the tiller over deep water while the surface remains calm for now.',
+]);
+
+const IRON_ROAD_QUIET_LINES = Object.freeze([
+  'Your boots ring on red iron-stained stone as The Iron Road climbs into the barren hills.',
+  'Wind whistles past abandoned ore cairns and rusted wheel ruts along the high ridge.',
+  'Loose shale clatters down a quarry slope beside the track, though nothing steps into view.',
+  'Cold smoke from Ironholt drifts faintly over the crags while the cart track stays clear.',
+  'You pause beside a cracked boundary stone streaked with rust, listening to the quiet hills.',
+]);
+
+const KOBOLD_DEEP_QUIET_LINES = Object.freeze([
+  'A steady metallic tapping echoes down a timbered drift of The Kobold Deep, then falls silent.',
+  'Water drips from rusted rail spikes into dark puddles along the sunken mine gallery.',
+  'Your lantern catches a glint of iron ore and an overturned miner\'s pack, though nothing springs from the dark.',
+  'Drafts sigh past stacked pit-props as you pick your way along the narrow ore-cart tracks.',
+  'Loose gravel trickles from the tunnel roof behind you while the deeper gallery stays quiet for now.',
+]);
+
+const ASHEN_DOWNS_QUIET_LINES = Object.freeze([
+  'Grey ash lifts from the rutted track as dry wind sweeps across The Ashen Downs.',
+  'Charred hawthorn stumps stand like bent sentinels along the burned ridge, leaving the road clear for now.',
+  'Smoky dusk hangs low over the scorched heather while distant embers fade in a hollow.',
+  'Your boots crunch over blackened gorse and cinder-dusted stone along the lonely hill road.',
+  'You pause beside a fire-scarred cairn overlooking the downs, hearing only wind over the ash.',
+]);
+
+const FIELDS_OF_THE_DEAD_QUIET_LINES = Object.freeze([
+  'Cold graveyard mist curls around sunken limestone headstones across The Fields of the Dead.',
+  'Dry grass whispers over the ancient barrow mounds while the watch lanterns of Barrowgate glow faintly behind you.',
+  'A chill breeze stirs iron cemetery chains beside a mossy crypt, though nothing rises from the turf.',
+  'Pale lichen clings to weathered grave markers as you step carefully between the quiet barrows.',
+  'You hold your breath beside a cracked standing stone, listening to the hushed stillness of the graveyard.',
+]);
+
+const WHITE_WASTE_QUIET_LINES = Object.freeze([
+  'Dry snow hisses across the crusted drifts of The White Waste as the northern wind bites at your cloak.',
+  'Broad tracks wind out from a stand of snow-bent pines and vanish into the white glare ahead.',
+  'Frozen sleet rattles against an old stone waymarker, leaving the frosted path silent for now.',
+  'Your boots crunch deeply into packed rime while distant ice groans across the tundra.',
+  'You pause beside a wind-carved snowbank, listening closely as the gale dies back into white hush.',
+]);
+
+const KINGS_ROAD_QUIET_LINES = Object.freeze([
+  "Your boots ring cleanly over the broad royal cobbles of The King's Road beneath snow-dusted oaks.",
+  'A weathered stone milestone bearing the royal crown marks another league toward Kingsreach without sign of trouble.',
+  'Cold wind stirs the high boughs above the cobbled causeway while the road ahead stays clear for now.',
+  'Wheel ruts of royal supply wains gleam with frost beside the stone ditch as you press north.',
+  'You pause at a stone culvert overlooking the frozen fields, hearing only distant crows in the pines.',
+]);
+
+const LONG_STAIR_QUIET_LINES = Object.freeze([
+  'Thin mountain wind whistles past the hewn granite steps of The Long Stair while clouds drift below the parapet.',
+  'Frost-rimmed iron chains sway beside a narrow switchback, leaving the mountain pass quiet for now.',
+  'Loose scree clatters down the sheer cliff wall as you climb steadily toward the pale towers above.',
+  'Ancient carved banners weathered into the rock face watch in silence over the steep stone stair.',
+  'You pause on a broad granite landing to catch your breath in the cold air, listening to the high peaks.',
+]);
+
 const VISIT_FLAGS = Object.freeze({
   hollowbrook: 'visitedHollowbrook',
   lodge: 'visitedLodge',
@@ -18924,6 +29146,23 @@ const VISIT_FLAGS = Object.freeze({
   marshgate: 'visitedMarshgate',
   thornwilds: 'visitedThornwilds',
   thornbury: 'visitedThornbury',
+  'salt-road': 'visitedSaltRoad',
+  gullhaven: 'visitedGullhaven',
+  tidewater: 'visitedTidewater',
+  'iron-road': 'visitedIronRoad',
+  ironholt: 'visitedIronholt',
+  'mine-head': 'visitedMineHead',
+  'kobold-deep': 'visitedKoboldDeep',
+  'ashen-downs': 'visitedAshenDowns',
+  barrowgate: 'visitedBarrowgate',
+  'fields-of-the-dead': 'visitedFieldsOfTheDead',
+  'white-waste': 'visitedWhiteWaste',
+  frostmere: 'visitedFrostmere',
+  'kings-road': 'visitedKingsRoad',
+  kingsreach: 'visitedKingsreach',
+  'long-stair': 'visitedLongStair',
+  crownspire: 'visitedCrownspire',
+  'binding-hollow': 'visitedBindingHollow',
 });
 
 function hasConsciousMonster(state) {
@@ -19002,6 +29241,116 @@ function markWardenDefeated(state, wardenId = 'ossian-grey') {
   return true;
 }
 
+const WARDEN_LIST = Object.freeze(Object.values(WARDENS));
+
+/**
+ * Inspect the player's held crests against all eight warden crests required
+ * by the Kingsreach Crest Registry and the Long Stair gate.
+ */
+function getCrestRegistryStatus(state) {
+  ensureWorldStateShape(state);
+  const rawCrests = Array.isArray(state.player.badges?.crests) ? state.player.badges.crests : [];
+  const heldSet = new Set(rawCrests.map((c) => String(c).trim().toLowerCase()));
+
+  const heldCrestIds = [];
+  const missingCrests = [];
+  for (const crestId of REQUIRED_CREST_IDS) {
+    const warden = WARDEN_LIST.find((w) => w.crestId === crestId);
+    const crestName = warden ? warden.crestName : crestId;
+    const isHeld =
+      heldSet.has(crestId) ||
+      (warden &&
+        (heldSet.has(warden.crestName.toLowerCase()) ||
+          heldSet.has(warden.townId) ||
+          heldSet.has(`crest of ${warden.townId}`) ||
+          heldSet.has(warden.id)));
+    if (isHeld) {
+      heldCrestIds.push(crestId);
+    } else {
+      missingCrests.push({
+        crestId,
+        crestName,
+        wardenName: warden ? warden.name : crestId,
+        townId: warden ? warden.townId : null,
+      });
+    }
+  }
+
+  const totalRequired = REQUIRED_CREST_IDS.length;
+  const heldCount = heldCrestIds.length;
+  const hasAllCrests = heldCount === totalRequired;
+  const witnessed = Boolean(state.flags && state.flags.crestsWitnessed);
+  const gateOpen = hasAllCrests && witnessed;
+
+  return {
+    heldCrestIds,
+    missingCrests,
+    heldCount,
+    totalRequired,
+    hasAllCrests,
+    witnessed,
+    gateOpen,
+  };
+}
+
+function hasAllEightCrests(state) {
+  return getCrestRegistryStatus(state).hasAllCrests;
+}
+
+function canEnterLongStair(state) {
+  return getCrestRegistryStatus(state).gateOpen;
+}
+
+function isCourtMemberDefeated(state, memberId) {
+  ensureWorldStateShape(state);
+  const member = COURT_OF_FOUR[memberId];
+  if (!member) return false;
+  return member.defeatedFlagAliases.some((flag) => Boolean(state.flags[flag]));
+}
+
+function getCourtStatus(state) {
+  ensureWorldStateShape(state);
+  const defeatedIds = [];
+  const remainingIds = [];
+  for (const id of COURT_ORDER) {
+    if (isCourtMemberDefeated(state, id)) {
+      defeatedIds.push(id);
+    } else {
+      remainingIds.push(id);
+    }
+  }
+  const allDefeated = remainingIds.length === 0;
+  const nextMember = remainingIds.length > 0 ? COURT_OF_FOUR[remainingIds[0]] : null;
+  const sovereignGranted = Boolean(
+    state.flags.sovereignSealGranted || (state.seals && state.seals.sovereign >= 1),
+  );
+  return {
+    order: COURT_ORDER,
+    defeatedIds,
+    remainingIds,
+    defeatedCount: defeatedIds.length,
+    totalCount: COURT_ORDER.length,
+    nextMember,
+    allDefeated,
+    sovereignGranted,
+  };
+}
+
+function isHighTamerDefeated(state) {
+  ensureWorldStateShape(state);
+  return HIGH_TAMER.defeatedFlagAliases.some((flag) => Boolean(state.flags[flag]));
+}
+
+function canEnterBindingHollow(state) {
+  ensureWorldStateShape(state);
+  return Boolean(state.seals && Number(state.seals.sovereign) >= 1);
+}
+
+function isBoundOneBound(state) {
+  ensureWorldStateShape(state);
+  return Boolean(state.flags && state.flags.boundOneBound);
+}
+
 /**
  * Emit a full-sentence description of the player's current location, services, and exits.
  */
@@ -19015,16 +29364,57 @@ function describeLocation(state, options = {}) {
     return { ok: false, place: null, events };
   }
 
-  emit('narration', place.description);
+  if (place.id === 'hollowbrook' && state.flags.boundOneBound) {
+    emit(
+      'narration',
+      'Hollowbrook now stands proud behind newly raised limestone walls granted by the Crown, its watch-gate bearing the new crest of Hollowbrook while the hills of The Binding Hollow rest quiet behind the village.',
+    );
+  } else if (place.id === 'binding-hollow' && state.flags.boundOneBound) {
+    emit(
+      'narration',
+      'The Binding Hollow lies hushed beneath the hills behind Hollowbrook, its sunken ward-stones sealed in quiet peace where the Sovereign Seal drew the Bound One back down beneath the earth.',
+    );
+  } else {
+    emit('narration', place.description);
+  }
 
   if (place.safe) {
     emit('narration', `${place.name} is a safe place where no wild monsters attack.`);
+  } else if (place.isWaterZone) {
+    emit('warning', `${place.name} lies across untamed coastal waters, where wild monsters prowl the shallows and swells.`);
+  } else if (place.id === 'kobold-deep') {
+    emit('warning', `${place.name} is a dark subterranean mine where wild monsters prowl the timbered galleries.`);
+  } else if (place.id === 'fields-of-the-dead') {
+    emit('warning', `${place.name} is an untamed burial ground where restless spirits and wild monsters prowl among the barrows.`);
+  } else if (place.id === 'white-waste') {
+    emit('warning', `${place.name} stretches across frozen northern snows where wild monsters prowl the drifts.`);
+  } else if (place.id === 'kings-road') {
+    emit('warning', `${place.name} is cobbled and broad, yet untamed monsters still stalk its northern verges.`);
+  } else if (place.id === 'long-stair') {
+    emit('warning', `${place.name} climbs through untamed mountain heights where the mightiest wild monsters of the realm roam the pass.`);
   } else {
     emit('warning', `${place.name} lies in the untamed wilds, where wild monsters roam the grass.`);
   }
 
   const exits = getNeighbors(place.id).map((n) => n.name);
-  if (exits.length === 1) {
+  if (place.id === 'tidewater') {
+    emit('narration', 'From here, the ferry returns to Gullhaven.');
+  } else if (place.id === 'kobold-deep') {
+    emit('narration', 'From here, the iron hoist cage returns up to The Ironholt Mine Head.');
+  } else if (place.id === 'fields-of-the-dead') {
+    emit('narration', 'From here, the graveyard postern leads back inside Barrowgate.');
+  } else if (place.id === 'crownspire') {
+    if (isHighTamerDefeated(state)) {
+      emit(
+        'narration',
+        'From here, the stone steps descend back down The Long Stair toward Kingsreach, and the royal coach stands ready at the summit gate to carry you straight home to Hollowbrook.',
+      );
+    } else {
+      emit('narration', 'From here, the stone steps descend back down The Long Stair toward Kingsreach.');
+    }
+  } else if (place.id === 'binding-hollow') {
+    emit('narration', 'From here, the hill track leads back down into Hollowbrook.');
+  } else if (exits.length === 1) {
     emit('narration', `From here, the road leads to ${exits[0]}.`);
   } else if (exits.length > 1) {
     const last = exits[exits.length - 1];
@@ -19049,6 +29439,17 @@ function getAvailableActions(state) {
     actions.push({ id: 'home-rest', label: 'Rest at home', kind: 'service' });
     actions.push({ id: 'village-healer', label: 'Visit the village healer', kind: 'service' });
     actions.push({ id: 'village-stall', label: 'Browse the village stall', kind: 'shop' });
+    if (state.flags.boundOneBound) {
+      actions.push({ id: 'hollowbrook-walls', label: "Inspect Hollowbrook's new walls and crest", kind: 'story' });
+    }
+    if (isHighTamerDefeated(state)) {
+      actions.push({
+        id: 'royal-coach-crownspire',
+        label: 'Ride the royal coach back to Crownspire',
+        kind: 'travel',
+        destinationId: 'crownspire',
+      });
+    }
   }
 
   if (place.id === 'bramble-farm') {
@@ -19152,6 +29553,230 @@ function getAvailableActions(state) {
     });
   }
 
+  if (place.id === 'salt-road') {
+    actions.push({
+      id: 'walk-salt-road',
+      label: 'Walk along The Salt Road',
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+  }
+
+  if (place.id === 'gullhaven') {
+    actions.push({ id: 'healers-hall', label: "Visit the Healer's Hall", kind: 'service' });
+    actions.push({ id: 'market-square', label: 'Browse the Market Square', kind: 'shop' });
+    actions.push({ id: 'gullhaven-harbor', label: 'Walk the Gullhaven Harbor', kind: 'story' });
+    actions.push({ id: 'rod-keeper', label: 'Speak with the Rod-Keeper', kind: 'story' });
+    actions.push({
+      id: 'ferry-tidewater',
+      label: 'Board the Ferry to The Tidewater',
+      kind: 'travel',
+      destinationId: 'tidewater',
+      enabled: state.party.length > 0 && hasConsciousMonster(state),
+    });
+    const defeated = isWardenDefeated(state, 'severin-quill');
+    actions.push({
+      id: 'warden-gate',
+      label: defeated
+        ? 'Speak with Warden Severin Quill at the Warden Gate'
+        : 'Challenge Warden Severin Quill at the Warden Gate',
+      kind: 'warden',
+      defeated,
+    });
+  }
+
+  if (place.id === 'tidewater') {
+    actions.push({
+      id: 'walk-tidewater',
+      label: 'Sail across The Tidewater',
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+    actions.push({
+      id: 'ferry-gullhaven',
+      label: 'Take the Ferry Back to Gullhaven',
+      kind: 'travel',
+      destinationId: 'gullhaven',
+      enabled: true,
+    });
+  }
+
+  if (place.id === 'iron-road') {
+    actions.push({
+      id: 'walk-iron-road',
+      label: 'Walk along The Iron Road',
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+  }
+
+  if (place.id === 'ironholt') {
+    actions.push({ id: 'healers-hall', label: "Visit the Healer's Hall", kind: 'service' });
+    actions.push({ id: 'market-square', label: 'Browse the Market Square', kind: 'shop' });
+    actions.push({ id: 'ironholt-smiths', label: "Visit the Smiths' Yards", kind: 'story' });
+    const defeated = isWardenDefeated(state, 'tam-aldercroft');
+    actions.push({
+      id: 'warden-gate',
+      label: defeated
+        ? 'Speak with Warden Tam Aldercroft at the Warden Gate'
+        : 'Challenge Warden Tam Aldercroft at the Warden Gate',
+      kind: 'warden',
+      defeated,
+    });
+  }
+
+  if (place.id === 'mine-head') {
+    actions.push({
+      id: 'inspect-mine-head',
+      label: 'Inspect the Kobold Deep Shaft',
+      kind: 'story',
+    });
+  }
+
+  if (place.id === 'kobold-deep') {
+    actions.push({
+      id: 'walk-kobold-deep',
+      label: 'Explore The Kobold Deep',
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+  }
+
+  if (place.id === 'ashen-downs') {
+    actions.push({
+      id: 'walk-ashen-downs',
+      label: 'Walk across The Ashen Downs',
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+  }
+
+  if (place.id === 'barrowgate') {
+    actions.push({ id: 'healers-hall', label: "Visit the Healer's Hall", kind: 'service' });
+    actions.push({ id: 'market-square', label: 'Browse the Market Square', kind: 'shop' });
+    actions.push({ id: 'name-keeper', label: 'Visit the Name-Keeper', kind: 'service' });
+    actions.push({ id: 'graveyard-watch', label: 'Speak with the Graveyard Watch', kind: 'story' });
+    const defeated = isWardenDefeated(state, 'ysolt-marrow');
+    actions.push({
+      id: 'warden-gate',
+      label: defeated
+        ? 'Speak with Warden Ysolt Marrow at the Warden Gate'
+        : 'Challenge Warden Ysolt Marrow at the Warden Gate',
+      kind: 'warden',
+      defeated,
+    });
+  }
+
+  if (place.id === 'fields-of-the-dead') {
+    actions.push({
+      id: 'walk-fields-of-the-dead',
+      label: 'Walk through The Fields of the Dead',
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+  }
+
+  if (place.id === 'white-waste') {
+    actions.push({
+      id: 'walk-white-waste',
+      label: 'Walk across The White Waste',
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+  }
+
+  if (place.id === 'frostmere') {
+    actions.push({ id: 'healers-hall', label: "Visit the Healer's Hall", kind: 'service' });
+    actions.push({ id: 'market-square', label: 'Browse the Market Square', kind: 'shop' });
+    actions.push({ id: 'frozen-mere', label: 'Walk beside the Frozen Mere', kind: 'story' });
+    actions.push({ id: 'winter-stores', label: 'Visit the Winter Stores', kind: 'story' });
+    actions.push({ id: 'beacon-tower', label: 'Climb the Beacon Tower', kind: 'story' });
+    const defeated = isWardenDefeated(state, 'odile-brandt');
+    actions.push({
+      id: 'warden-gate',
+      label: defeated
+        ? 'Speak with Warden Odile Brandt at the Warden Gate'
+        : 'Challenge Warden Odile Brandt at the Warden Gate',
+      kind: 'warden',
+      defeated,
+    });
+  }
+
+  if (place.id === 'kings-road') {
+    actions.push({
+      id: 'walk-kings-road',
+      label: "Walk along The King's Road",
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+  }
+
+  if (place.id === 'kingsreach') {
+    actions.push({ id: 'healers-hall', label: "Visit the Healer's Hall", kind: 'service' });
+    actions.push({ id: 'market-square', label: 'Browse the Market Square', kind: 'shop' });
+    actions.push({ id: 'crest-registry', label: 'Visit the Crest Registry', kind: 'story' });
+    const defeated = isWardenDefeated(state, 'ruprecht-hallow');
+    actions.push({
+      id: 'warden-gate',
+      label: defeated
+        ? 'Speak with Warden Ruprecht Hallow at the Warden Gate'
+        : 'Challenge Warden Ruprecht Hallow at the Warden Gate',
+      kind: 'warden',
+      defeated,
+    });
+  }
+
+  if (place.id === 'long-stair') {
+    actions.push({
+      id: 'walk-long-stair',
+      label: 'Climb The Long Stair',
+      kind: 'explore',
+      enabled: hasConsciousMonster(state),
+    });
+  }
+
+  if (place.id === 'crownspire') {
+    actions.push({ id: 'healers-hall', label: 'Visit the Court Infirmary', kind: 'service' });
+    actions.push({ id: 'market-square', label: 'Browse the Court Market', kind: 'shop' });
+    const court = getCourtStatus(state);
+    actions.push({
+      id: 'court-of-four',
+      label: court.allDefeated
+        ? 'Speak with the Court of Four (Completed)'
+        : `Challenge ${court.nextMember.name} of the Court of Four`,
+      kind: 'warden',
+      defeated: court.allDefeated,
+    });
+    const highDefeated = isHighTamerDefeated(state);
+    actions.push({
+      id: 'high-tamer',
+      label: highDefeated
+        ? 'Speak with High Tamer Godfrey Vane (Victorious)'
+        : 'Challenge High Tamer Godfrey Vane',
+      kind: 'warden',
+      defeated: highDefeated,
+      enabled: court.allDefeated,
+    });
+    actions.push({
+      id: 'royal-coach-home',
+      label: 'Board the Royal Coach Home to Hollowbrook',
+      kind: 'travel',
+      destinationId: 'hollowbrook',
+      enabled: highDefeated,
+    });
+  }
+
+  if (place.id === 'binding-hollow') {
+    actions.push({
+      id: state.flags.boundOneBound ? 'inspect-binding-hollow' : 'binding-rite',
+      label: state.flags.boundOneBound
+        ? 'Stand in the quieted Binding Hollow'
+        : 'Begin the Binding Rite against the Bound One',
+      kind: 'story',
+      enabled: state.flags.boundOneBound ? true : hasConsciousMonster(state),
+    });
+  }
+
   if (place.hasStorage) {
     actions.push({
       id: 'storage',
@@ -19208,6 +29833,74 @@ function moveTo(state, destinationId, options = {}) {
     return { ok: false, moved: false, location: state.player.location, events };
   }
 
+  // Crest Gate at the foot of The Long Stair: entering from Kingsreach requires
+  // all eight warden crests held AND witnessed at Kingsreach's Crest Registry.
+  if (current.id === 'kingsreach' && target.id === 'long-stair') {
+    const reg = getCrestRegistryStatus(state);
+    if (!reg.hasAllCrests) {
+      const missingNames = reg.missingCrests.map((c) => c.crestName);
+      const missingList =
+        missingNames.length === 1
+          ? missingNames[0]
+          : `${missingNames.slice(0, -1).join(', ')} and ${missingNames[missingNames.length - 1]}`;
+      emit(
+        'warning',
+        `The iron gate before The Long Stair stays barred, and the royal gate-wardens halt your step; only a tamer bearing all eight warden crests witnessed at the Crest Registry may ascend.`,
+      );
+      emit(
+        'narration',
+        `You currently bear ${reg.heldCount} of the ${reg.totalRequired} required crests, and you still lack the ${missingList}.`,
+      );
+      return {
+        ok: false,
+        moved: false,
+        location: state.player.location,
+        blocked: 'missing-crests',
+        heldCount: reg.heldCount,
+        missingCrests: reg.missingCrests,
+        events,
+      };
+    }
+    if (!reg.witnessed) {
+      emit(
+        'warning',
+        'The gate-wardens of The Long Stair count all eight warden crests upon your cloak, yet they keep the iron arch barred.',
+      );
+      emit(
+        'narration',
+        'They tell you to present your eight crests at the Kingsreach Crest Registry first so the registrar may witness them in the Royal Roll and stamp your warrant for the ascent.',
+      );
+      return {
+        ok: false,
+        moved: false,
+        location: state.player.location,
+        blocked: 'crests-not-witnessed',
+        heldCount: reg.heldCount,
+        missingCrests: [],
+        events,
+      };
+    }
+  }
+
+  // Binding Hollow gate: enterable only while holding the Sovereign Seal.
+  if (target.id === 'binding-hollow' && !canEnterBindingHollow(state)) {
+    emit(
+      'warning',
+      'The ancient ward-stones along the hill path behind Hollowbrook bar your way; none may step into The Binding Hollow without holding the Sovereign Seal.',
+    );
+    emit(
+      'narration',
+      'Only a tamer who has gathered all eight crests, passed the Court of Four at Crownspire, and earned the King\'s own signet may cross into the hollow.',
+    );
+    return {
+      ok: false,
+      moved: false,
+      location: state.player.location,
+      blocked: 'missing-sovereign-seal',
+      events,
+    };
+  }
+
   if (target.dangerZone && state.party.length === 0) {
     emit(
       'warning',
@@ -19232,8 +29925,50 @@ function moveTo(state, destinationId, options = {}) {
     state.flags.lastSafeTown = target.id;
   }
 
-  emit('travel', `You leave ${current.name} and take the road to ${target.name}.`);
-  emit('travel', target.arrivalText);
+  if (current.id === 'gullhaven' && target.id === 'tidewater') {
+    emit('travel', 'You board the Gullhaven ferry and cross the harbor bar into The Tidewater.');
+  } else if (current.id === 'tidewater' && target.id === 'gullhaven') {
+    emit('travel', 'You signal the ferryman and cross back across the harbor swells to Gullhaven.');
+  } else if (current.id === 'mine-head' && target.id === 'kobold-deep') {
+    emit('travel', 'You step into the iron hoist cage and descend down the timbered shaft into The Kobold Deep.');
+  } else if (current.id === 'kobold-deep' && target.id === 'mine-head') {
+    emit('travel', 'You pull the signal rope and ride the iron hoist cage back up to The Ironholt Mine Head.');
+  } else if (current.id === 'barrowgate' && target.id === 'fields-of-the-dead') {
+    emit('travel', "The graveyard watch unbars the iron postern at Barrowgate's wall so you may step into The Fields of the Dead.");
+  } else if (current.id === 'fields-of-the-dead' && target.id === 'barrowgate') {
+    emit('travel', 'You leave the misty barrows behind and return through the iron postern into Barrowgate.');
+  } else if (current.id === 'kingsreach' && target.id === 'long-stair') {
+    emit('travel', 'The royal gate-wardens inspect your witnessed warrant from the Crest Registry and swing open the iron arch onto The Long Stair.');
+  } else if (current.id === 'long-stair' && target.id === 'kingsreach') {
+    emit('travel', 'You descend the lowest switchbacks of The Long Stair and pass back through the iron gate into Kingsreach.');
+  } else if (current.id === 'long-stair' && target.id === 'crownspire') {
+    emit('travel', 'You climb the final flight of hewn mountain steps and emerge onto the summit terrace of Crownspire.');
+  } else if (current.id === 'crownspire' && target.id === 'long-stair') {
+    emit('travel', 'You leave the summit walls of Crownspire and descend once more onto The Long Stair.');
+  } else if (current.id === 'hollowbrook' && target.id === 'binding-hollow') {
+    emit(
+      'travel',
+      'The Sovereign Seal warms in your hand as the outer ward-stones part, letting you climb the shadowed hill path behind Hollowbrook into The Binding Hollow.',
+    );
+  } else if (current.id === 'binding-hollow' && target.id === 'hollowbrook') {
+    emit('travel', 'You leave the sunken stone ring behind and follow the hill path back down to Hollowbrook.');
+  } else {
+    emit('travel', `You leave ${current.name} and take the road to ${target.name}.`);
+  }
+
+  if (target.id === 'hollowbrook' && state.flags.boundOneBound) {
+    emit(
+      'travel',
+      "You pass beneath the new limestone watch-gate into walled Hollowbrook, where the village's own crest hangs above the arch and hearth-smoke rises in peace.",
+    );
+  } else if (target.id === 'binding-hollow' && state.flags.boundOneBound) {
+    emit(
+      'travel',
+      'You step into the quieted ring of The Binding Hollow, where cool hill grass bends gently over the sealed earth and no tremor stirs beneath.',
+    );
+  } else {
+    emit('travel', target.arrivalText);
+  }
 
   if (target.id === 'lodge' && !state.flags.lodgeTutorialSeen && !options.skipTutorial) {
     const tut = runLodgeTutorial(state, options);
@@ -19530,7 +30265,25 @@ function walkStep(state, options = {}) {
         ? FOREST_QUIET_LINES
         : table.id === 'thornwilds'
           ? THORNWILDS_QUIET_LINES
-          : ROAD_QUIET_LINES;
+          : table.id === 'salt-road'
+            ? SALT_ROAD_QUIET_LINES
+            : table.id === 'tidewater'
+              ? TIDEWATER_QUIET_LINES
+              : table.id === 'iron-road'
+                ? IRON_ROAD_QUIET_LINES
+                : table.id === 'kobold-deep'
+                  ? KOBOLD_DEEP_QUIET_LINES
+                  : table.id === 'ashen-downs'
+                    ? ASHEN_DOWNS_QUIET_LINES
+                    : table.id === 'fields-of-the-dead'
+                      ? FIELDS_OF_THE_DEAD_QUIET_LINES
+                      : table.id === 'white-waste'
+                        ? WHITE_WASTE_QUIET_LINES
+                        : table.id === 'kings-road'
+                          ? KINGS_ROAD_QUIET_LINES
+                          : table.id === 'long-stair'
+                            ? LONG_STAIR_QUIET_LINES
+                            : ROAD_QUIET_LINES;
     const lineIndex = Math.floor(rng() * quietPool.length);
     emit('narration', quietPool[lineIndex] || quietPool[0]);
     return {
@@ -19577,6 +30330,51 @@ function walkStep(state, options = {}) {
     emit(
       'encounter',
       `A wild ${slot.species} of level ${slot.level} lunges from the tangled briars of ${table.name}!`,
+    );
+  } else if (table.id === 'salt-road') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} charges out from the salt-marsh pools along ${table.name}!`,
+    );
+  } else if (table.id === 'tidewater') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} surges up from the cold swells of ${table.name}!`,
+    );
+  } else if (table.id === 'iron-road') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} emerges from the iron-stained crags along ${table.name}!`,
+    );
+  } else if (table.id === 'kobold-deep') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} darts out from a dark gallery in ${table.name}!`,
+    );
+  } else if (table.id === 'ashen-downs') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} bounds through drifting soot across ${table.name}!`,
+    );
+  } else if (table.id === 'fields-of-the-dead') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} rises from the mist between the barrows of ${table.name}!`,
+    );
+  } else if (table.id === 'white-waste') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} charges out from the snowdrifts of ${table.name}!`,
+    );
+  } else if (table.id === 'kings-road') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} strides onto the royal cobbles of ${table.name}!`,
+    );
+  } else if (table.id === 'long-stair') {
+    emit(
+      'encounter',
+      `A wild ${slot.species} of level ${slot.level} blocks the hewn granite steps of ${table.name}!`,
     );
   } else {
     emit(
@@ -19665,6 +30463,8 @@ function visitHealersHall(state, options = {}) {
 
   const townId = place.id;
   const townName = place.name;
+  const hallLabel =
+    townId === 'crownspire' ? "Crownspire's Court Infirmary" : `${townName}'s Healer's Hall`;
   const usedFlag =
     townId === 'stonebridge'
       ? 'usedStonebridgeHealer'
@@ -19672,14 +30472,26 @@ function visitHealersHall(state, options = {}) {
         ? 'usedMarshgateHealer'
         : townId === 'thornbury'
           ? 'usedThornburyHealer'
-          : `used_${townId}_healer`;
+          : townId === 'gullhaven'
+            ? 'usedGullhavenHealer'
+            : townId === 'ironholt'
+              ? 'usedIronholtHealer'
+              : townId === 'barrowgate'
+                ? 'usedBarrowgateHealer'
+                : townId === 'frostmere'
+                  ? 'usedFrostmereHealer'
+                  : townId === 'kingsreach'
+                    ? 'usedKingsreachHealer'
+                    : townId === 'crownspire'
+                      ? 'usedCrownspireHealer'
+                      : `used_${townId}_healer`;
 
   if (state.party.length === 0) {
     state.flags[usedFlag] = true;
     state.flags.lastSafeTown = townId;
     emit(
       'heal',
-      `The attendants of ${townName}'s Healer's Hall welcome you and explain that the hall asks a fee of ${HEALERS_HALL_FEE} coin for its tending, though your own hearth in Hollowbrook will always take you in for free.`,
+      `The attendants of ${hallLabel} welcome you and explain that the hall asks a fee of ${HEALERS_HALL_FEE} coin for its tending, though your own hearth in Hollowbrook will always take you in for free.`,
     );
     return { ok: true, healedCount: 0, charged: 0, events };
   }
@@ -19699,14 +30511,14 @@ function visitHealersHall(state, options = {}) {
       const charityHealedCount = healWholeParty(state, options.engine);
       emit(
         'heal',
-        `The attendants of ${townName}'s Healer's Hall look upon your belt, where every monster lies fallen, and they wave your purse aside and tend your monsters back to full health for nothing, for the hall takes no coin from a tamer whose partners cannot stand.`,
+        `The attendants of ${hallLabel} look upon your belt, where every monster lies fallen, and they wave your purse aside and tend your monsters back to full health for nothing, for the hall takes no coin from a tamer whose partners cannot stand.`,
       );
       return { ok: true, healedCount: charityHealedCount, charged: 0, charity: true, events };
     }
 
     emit(
       'heal',
-      `The attendants of ${townName}'s Healer's Hall shake their heads kindly and explain that the hall cannot tend your party for free, for its candles, herbs, and bandages must all be bought, and the fee is ${HEALERS_HALL_FEE} coin.`,
+      `The attendants of ${hallLabel} shake their heads kindly and explain that the hall cannot tend your party for free, for its candles, herbs, and bandages must all be bought, and the fee is ${HEALERS_HALL_FEE} coin.`,
     );
     emit(
       'heal',
@@ -19723,14 +30535,14 @@ function visitHealersHall(state, options = {}) {
     state.player.coin -= HEALERS_HALL_FEE;
     emit(
       'heal',
-      `The attendants of ${townName}'s Healer's Hall tend your Seals and restore every monster in your party to full health, and you pay the hall's fee of ${HEALERS_HALL_FEE} coin, leaving ${state.player.coin} coin in your purse.`,
+      `The attendants of ${hallLabel} tend your Seals and restore every monster in your party to full health, and you pay the hall's fee of ${HEALERS_HALL_FEE} coin, leaving ${state.player.coin} coin in your purse.`,
     );
     return { ok: true, healedCount, charged: HEALERS_HALL_FEE, events };
   }
 
   emit(
     'heal',
-    `The attendants of ${townName}'s Healer's Hall check your Seals and find your entire party already hale, so they ask no fee at all.`,
+    `The attendants of ${hallLabel} check your Seals and find your entire party already hale, so they ask no fee at all.`,
   );
 
   return { ok: true, healedCount, charged: 0, events };
@@ -19966,6 +30778,941 @@ function visitReedCuttersGuild(state, options = {}) {
   return { ok: true, events };
 }
 
+/**
+ * Gullhaven: walk the timber quays of Gullhaven Harbor (place beat).
+ */
+function visitGullhavenHarbor(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'gullhaven') {
+    emit('error', 'Gullhaven Harbor lies along the stone sea wall in Gullhaven, not here.');
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    'Salt-bleached pilings creak along Gullhaven Harbor as fishing smacks unload barrels of herring beside coils of tarred anchor rope.',
+  );
+  if (isWardenDefeated(state, 'severin-quill')) {
+    emit(
+      'narration',
+      'The harbor watch salutes the bearer of the Tide Crest and points toward the red hills to the north where The Iron Road climbs to Ironholt.',
+    );
+  } else {
+    emit(
+      'narration',
+      'A deckhand nods toward the moored ferry and remarks that Warden Severin Quill trains his sea-and-sky brood out where the harbor wind meets The Tidewater.',
+    );
+  }
+
+  return { ok: true, events };
+}
+
+/**
+ * Gullhaven: speak with the Rod-Keeper on the quay (fishing-equivalent place beat).
+ */
+function visitRodKeeper(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'gullhaven') {
+    emit('error', "The rod-keeper's shed stands on the breakwater quay in Gullhaven, not here.");
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    'Beside a rack of seasoned willow rods and knotted hemp lines, the old rod-keeper oils a brass reel while gulls watch from the bollards.',
+  );
+  emit(
+    'narration',
+    'He chuckles and says the real catches swim past the harbor bar in The Tidewater — Driblet, Goldfish, Sleek Pup, and deeper things that no willow rod alone could ever hold — and bids you board the ferry whenever you are ready.',
+  );
+
+  return { ok: true, events };
+}
+
+/**
+ * Gullhaven <-> The Tidewater: board the harbor ferry across the shoals and back.
+ */
+function takeTidewaterFerry(state, options = {}) {
+  ensureWorldStateShape(state);
+  if (state.player.location === 'gullhaven') {
+    return moveTo(state, 'tidewater', options);
+  }
+  if (state.player.location === 'tidewater') {
+    return moveTo(state, 'gullhaven', options);
+  }
+  const { events, emit } = createEventCollector(options);
+  emit('error', 'The Tidewater ferry sails only between Gullhaven Harbor and The Tidewater.');
+  return { ok: false, moved: false, location: state.player.location, events };
+}
+
+/**
+ * Ironholt: visit the Smiths' Yards (place beat).
+ */
+function visitIronholtSmiths(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'ironholt') {
+    emit('error', "The Ironholt smiths' yards stand inside the walls of Ironholt, not here.");
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    'Sparks shower across the cobbled forge-yard as Ironholt smiths quench freshly engraved Iron Seals in hissing troughs of dark oil.',
+  );
+  if (isWardenDefeated(state, 'tam-aldercroft')) {
+    emit(
+      'narration',
+      'The master smith rests her sledge on the anvil in respect for the victor of the Deep Crest and notes that the ore carts from the mine head rumble louder with every passing week.',
+    );
+  } else {
+    emit(
+      'narration',
+      'An apprentice pumps the bellows and warns that Warden Tam Aldercroft fields heavy beasts of earth and stone that shrug off careless blows.',
+    );
+  }
+
+  return { ok: true, events };
+}
+
+/**
+ * Ironholt Mine Head: inspect the entrance to The Kobold Deep (place beat).
+ */
+function inspectMineHead(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'mine-head') {
+    emit('error', 'The timbered shaft of The Kobold Deep stands at The Ironholt Mine Head, not here.');
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    'Heavy oak pit-props frame the black shaft of The Kobold Deep, and from far below comes the faint metallic tapping of Knockers echoing through the dark.',
+  );
+  emit(
+    'narration',
+    'The cage-master checks the iron hoist chains and tells you the lower galleries are open to seasoned tamers, warning of snapping chests and something vast hoarding lost gear in the deepest dark.',
+  );
+
+  return { ok: true, events };
+}
+
+/**
+ * Barrowgate: speak with the Graveyard Watch beside the outer wall (place beat).
+ */
+function visitGraveyardWatch(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'barrowgate') {
+    emit('error', "The graveyard watch keeps post along Barrowgate's outer wall, not here.");
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    'Lanterns of tallow and salt-ash burn along the pale limestone parapet where Barrowgate\'s graveyard watch keeps its silent vigil over The Fields of the Dead.',
+  );
+  if (isWardenDefeated(state, 'ysolt-marrow')) {
+    emit(
+      'narration',
+      'The watch captain lowers her halberd in respect for the victor of the Barrow Crest and remarks that even the oldest spirits beyond the postern tread lighter since your trial.',
+    );
+  } else {
+    emit(
+      'narration',
+      'A watchman warms his hands over a brazier and murmurs that Warden Ysolt Marrow commands restless spirits of the barrows, and that an Elder Ghoul still walks the deepest graves beyond the postern.',
+    );
+  }
+
+  return { ok: true, events };
+}
+
+/**
+ * Barrowgate: visit the Name-Keeper's lectern (place beat introducing renaming).
+ */
+function visitNameKeeper(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'barrowgate') {
+    emit('error', "The Name-Keeper's quiet hall stands inside the walls of Barrowgate, not here.");
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    'Inside a hushed limestone chamber lined with vellum rolls, the Name-Keeper dips a crow-quill in iron-gall ink and opens the ledger of bound names.',
+  );
+  emit(
+    'narration',
+    'He tells you that every monster answered to a true name before its Seal closed, and offers to inscribe a fresh calling name on any partner in your party or return one to its species name.',
+  );
+
+  return { ok: true, events };
+}
+
+function normalizeMonsterNickname(value, engine) {
+  if (engine && typeof engine.normalizeNickname === 'function') {
+    try {
+      return engine.normalizeNickname(value);
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof value !== 'string') return null;
+  const cleaned = value.replace(/\s+/g, ' ').trim().slice(0, 16).trim();
+  return cleaned || null;
+}
+
+/**
+ * Barrowgate Name-Keeper: rename a party monster using the existing optional
+ * MonsterInstance.nickname field, or clear its nickname back to its species name.
+ */
+function renameMonster(state, partyIndex, newName, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'barrowgate') {
+    emit('error', 'Only the Name-Keeper in Barrowgate inscribes new names into the town ledger.');
+    return { ok: false, nickname: null, events };
+  }
+
+  const monster = state.party[partyIndex];
+  if (!monster) {
+    emit('error', 'There is no bound monster in that slot of your party to rename.');
+    return { ok: false, nickname: null, events };
+  }
+
+  const speciesName = getSpeciesName(monster.speciesId, options.engine);
+  const shouldClear = options.clear === true || newName === null || (typeof newName === 'string' && !newName.trim());
+
+  if (shouldClear) {
+    if (!monster.nickname) {
+      emit(
+        'narration',
+        `The Name-Keeper checks the vellum roll and notes that your ${speciesName} already goes by its true species name.`,
+      );
+      return { ok: true, nickname: null, cleared: false, events };
+    }
+    const previous = monster.nickname;
+    delete monster.nickname;
+    emit(
+      'narration',
+      `The Name-Keeper draws a neat line through ${previous} in the ledger, and your ${speciesName} answers to its species name once more.`,
+    );
+    return { ok: true, nickname: null, cleared: true, previous, events };
+  }
+
+  const normalized = normalizeMonsterNickname(newName, options.engine);
+  if (!normalized) {
+    emit(
+      'error',
+      `The Name-Keeper shakes his head, for that name cannot be inscribed, so your ${speciesName} keeps its current name.`,
+    );
+    return { ok: false, nickname: monster.nickname || null, events };
+  }
+
+  const previous = monster.nickname || speciesName;
+  monster.nickname = normalized;
+  emit(
+    'narration',
+    `The Name-Keeper inscribes ${normalized} in neat iron-gall ink beside your ${speciesName}, and ${previous === normalized ? normalized : `the monster once called ${previous}`} now answers to ${normalized}.`,
+  );
+
+  return { ok: true, nickname: normalized, previous, events };
+}
+
+/**
+ * Frostmere: walk beside the Frozen Mere (place beat).
+ */
+function visitFrozenMere(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'frostmere') {
+    emit('error', "The frozen mere lies beside Frostmere's northern wall, not here.");
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    "You stand along Frostmere's timber ice-quay where a broad black sheet of frozen water groans beneath the northern wind.",
+  );
+  if (isWardenDefeated(state, 'odile-brandt')) {
+    emit(
+      'narration',
+      'Ice-cutters haul clear blocks onto sledges and raise their wool caps to the bearer of the Frost Crest, saying the road north to Kingsreach waits beyond the thaw.',
+    );
+  } else {
+    emit(
+      'narration',
+      'An ice-cutter warns that Warden Odile Brandt trains her cold-blooded Ice-type team across the white drifts, and advises bringing Fire, Fighting, or Rock strength before challenging her gate.',
+    );
+  }
+
+  return { ok: true, events };
+}
+
+/**
+ * Frostmere: visit the Winter Stores (place beat).
+ */
+function visitWinterStores(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'frostmere') {
+    emit('error', 'The vaulted winter stores are cut into the frozen stone of Frostmere, not here.');
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    'Beneath thick stone arches smelling of dried apples, smoked salt-fish, and stacked peat, Frostmere keeps its communal winter stores against the long freeze.',
+  );
+  emit(
+    'narration',
+    'The storekeeper tallies flour casks on a waxed slate and tells you that caravans along The King\'s Road bring the finest wares in the realm to Kingsreach beyond the snow line.',
+  );
+
+  return { ok: true, events };
+}
+
+/**
+ * Frostmere: climb the Beacon Tower (place beat).
+ */
+function visitBeaconTower(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'frostmere') {
+    emit('error', 'The pine-pitch beacon tower rises above Frostmere, not here.');
+    return { ok: false, events };
+  }
+
+  emit(
+    'narration',
+    'You climb the narrow stone stair of Frostmere\'s beacon tower where an iron cresset stacked with resinous pine stands ready to signal travelers lost in a blizzard.',
+  );
+  emit(
+    'narration',
+    'From the parapet you trace the white wastes behind you to the south and, far to the north, the broad dark ribbon of The King\'s Road climbing toward Kingsreach and the mountain peaks of Crownspire.',
+  );
+
+  return { ok: true, events };
+}
+
+/**
+ * Kingsreach: visit the Crest Registry.
+ * Witnesses the player's held crests; when all eight warden crests are held,
+ * sets state.flags.crestsWitnessed = true so The Long Stair gate opens.
+ */
+function visitCrestRegistry(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'kingsreach') {
+    emit('error', 'The royal Crest Registry stands inside the citadel walls of Kingsreach, not here.');
+    return {
+      ok: false,
+      witnessed: false,
+      newlyWitnessed: false,
+      heldCount: 0,
+      totalRequired: REQUIRED_CREST_IDS.length,
+      missingCrests: [],
+      events,
+    };
+  }
+
+  const reg = getCrestRegistryStatus(state);
+
+  if (!reg.hasAllCrests) {
+    const missingNames = reg.missingCrests.map((c) => c.crestName);
+    const missingList =
+      missingNames.length === 1
+        ? missingNames[0]
+        : `${missingNames.slice(0, -1).join(', ')} and ${missingNames[missingNames.length - 1]}`;
+    emit(
+      'narration',
+      'Inside the vaulted hall of the Kingsreach Crest Registry, the Royal Registrar examines the warden crests pinned to your cloak beneath a brass reading lamp.',
+    );
+    if (reg.heldCount === 0) {
+      emit(
+        'narration',
+        `He records none of the eight crests in the Royal Roll and tells you that all eight must be witnessed here before The Long Stair opens; you still seek the ${missingList}.`,
+      );
+    } else {
+      emit(
+        'narration',
+        `He tallies ${reg.heldCount} of the ${reg.totalRequired} required crests in the Royal Roll and tells you to return once you hold the ${missingList}, for only all eight witnessed crests open The Long Stair.`,
+      );
+    }
+    return {
+      ok: true,
+      witnessed: false,
+      newlyWitnessed: false,
+      heldCount: reg.heldCount,
+      totalRequired: reg.totalRequired,
+      missingCrests: reg.missingCrests,
+      events,
+    };
+  }
+
+  if (!reg.witnessed) {
+    state.flags.crestsWitnessed = true;
+    emit(
+      'story',
+      'The Royal Registrar rises from his desk and inspects all eight warden crests one by one — Stone, Fen, Thorn, Tide, Deep, Barrow, Frost, and Dragon — calling each name aloud for the clerk to witness.',
+    );
+    emit(
+      'story',
+      'He inscribes your name into the Royal Roll of Tamers, presses the wax warrant of Kingsreach into your hand, and proclaims that the iron gate of The Long Stair now stands open before you.',
+    );
+    return {
+      ok: true,
+      witnessed: true,
+      newlyWitnessed: true,
+      heldCount: reg.heldCount,
+      totalRequired: reg.totalRequired,
+      missingCrests: [],
+      events,
+    };
+  }
+
+  emit(
+    'narration',
+    'The Royal Registrar nods over the open Royal Roll and confirms that all eight of your warden crests are already witnessed and sealed, leaving the iron gate of The Long Stair open to your ascent.',
+  );
+  return {
+    ok: true,
+    witnessed: true,
+    newlyWitnessed: false,
+    heldCount: reg.heldCount,
+    totalRequired: reg.totalRequired,
+    missingCrests: [],
+    events,
+  };
+}
+
+/**
+ * Crownspire: inspect the Hall of the Court of Four.
+ */
+function inspectCourtOfFour(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'crownspire') {
+    emit('error', 'The Hall of the Court of Four stands inside the summit walls of Crownspire, not here.');
+    return { ok: false, status: getCourtStatus(state), events };
+  }
+
+  const status = getCourtStatus(state);
+  if (status.allDefeated) {
+    emit(
+      'warden',
+      'All four seats of the Court of Four rise in quiet salute, for you have borne their cost-test and hold the Sovereign Seal in your keeping.',
+    );
+    return { ok: true, status, events };
+  }
+
+  const next = status.nextMember;
+  emit(
+    'warden',
+    `Inside Crownspire's vaulted Hall of the Court, ${status.defeatedCount} of the four royal seats have yielded to your trial, and ${next.name}, ${next.title}, waits next with ${next.pronoun} ${next.specialty}-type monsters to test whether you can bear the Sovereign Seal's cost.`,
+  );
+  return { ok: true, status, events };
+}
+
+/**
+ * Crownspire: challenge the next member of the Court of Four (strict sequential order).
+ * Accepts either challengeCourtMember(state, options) (auto-selects next sequential member)
+ * or challengeCourtMember(state, memberId, options) (enforces sequential order).
+ */
+function challengeCourtMember(state, memberIdOrOptions = null, maybeOptions = {}) {
+  ensureWorldStateShape(state);
+  let requestedId = null;
+  let options = maybeOptions || {};
+  if (typeof memberIdOrOptions === 'string') {
+    requestedId = memberIdOrOptions;
+  } else if (memberIdOrOptions && typeof memberIdOrOptions === 'object') {
+    options = memberIdOrOptions;
+    requestedId = options.memberId || null;
+  }
+
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'crownspire') {
+    emit('error', 'You must stand in the Hall of the Court in Crownspire to face the Court of Four.');
+    return { ok: false, available: false, encounter: null, events };
+  }
+
+  const status = getCourtStatus(state);
+  if (status.allDefeated) {
+    emit(
+      'warden',
+      'All four members of the Court of Four have already bowed to your victory and placed the Sovereign Seal in your hand.',
+    );
+    return { ok: true, available: false, defeated: true, encounter: null, events };
+  }
+
+  const next = status.nextMember;
+  if (requestedId && requestedId !== next.id) {
+    const requested = COURT_OF_FOUR[requestedId];
+    if (!requested) {
+      emit('error', `There is no member of the Court of Four called ${String(requestedId)}.`);
+      return { ok: false, available: false, encounter: null, events };
+    }
+    if (isCourtMemberDefeated(state, requested.id)) {
+      emit(
+        'warden',
+        `${requested.name} inclines ${requested.pronoun} head and tells you that you have already passed ${requested.pronoun} trial; ${next.name} awaits you next.`,
+      );
+      return { ok: false, available: false, defeated: true, blocked: 'already-defeated', encounter: null, events };
+    }
+    emit(
+      'warning',
+      `The Court of Four must be faced in royal order; you must first best ${next.name}, ${next.title}, before ${requested.name} will answer your challenge.`,
+    );
+    return { ok: false, available: false, blocked: 'out-of-order', nextMember: next, encounter: null, events };
+  }
+
+  if (state.party.length === 0 || !hasConsciousMonster(state)) {
+    emit(
+      'warning',
+      `${next.name} lowers ${next.pronoun} hand and bids you tend your party at Crownspire's Court Infirmary before stepping onto the trial floor.`,
+    );
+    return { ok: false, available: false, blocked: 'party-fainted', encounter: null, events };
+  }
+
+  if (next.id === 'berengar-ash') {
+    emit(
+      'warden',
+      'Lord Berengar Ash, Master of the Hearth, steps before the iron brazier and declares that no tamer who flinches from his Fire-type trials can bear the Sovereign Seal\'s cost!',
+    );
+  } else if (next.id === 'isolde-ironhand') {
+    emit(
+      'warden',
+      'Dame Isolde Ironhand, Marshal of the Lists, draws her gauntleted fist across her breastplate and challenges you to weather the Fighting-type might of the second seat!',
+    );
+  } else if (next.id === 'corvus-hale') {
+    emit(
+      'warden',
+      'Magister Corvus Hale, Keeper of the Codex, snaps shut a silver-clasped tome and tests your resolve against his Psychic-type wardens of the mind!',
+    );
+  } else {
+    emit(
+      'warden',
+      'Lady Vespera Thorne, Mistress of Blight, lifts a crystal phial in the fourth seat and warns that only a tamer who endures her Poison-type court may claim the Sovereign Seal!',
+    );
+  }
+
+  const encounter = {
+    kind: 'court',
+    role: 'court',
+    order: next.order,
+    wardenId: next.id,
+    wardenName: next.name,
+    wardenTitle: next.title,
+    townId: 'crownspire',
+    specialty: next.specialty,
+    defeatedFlag: next.defeatedFlag,
+    battleOptions: {
+      canFlee: false,
+      canSeal: false,
+      isWarden: true,
+      wardenId: next.id,
+      wardenName: next.name,
+    },
+  };
+
+  return {
+    ok: true,
+    available: true,
+    defeated: false,
+    member: next,
+    encounter,
+    events,
+  };
+}
+
+/**
+ * Crownspire: inspect High Tamer Godfrey Vane upon the summit terrace.
+ */
+function inspectHighTamer(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'crownspire') {
+    emit('error', 'High Tamer Godfrey Vane keeps watch upon the summit terrace of Crownspire, not here.');
+    return { ok: false, available: false, defeated: isHighTamerDefeated(state), events };
+  }
+
+  if (isHighTamerDefeated(state)) {
+    emit(
+      'warden',
+      'High Tamer Godfrey Vane salutes you upon the sunlit terrace of Crownspire and reminds you that the royal coach waits at the gate whenever you wish to ride home to Hollowbrook.',
+    );
+    return { ok: true, available: false, defeated: true, events };
+  }
+
+  const court = getCourtStatus(state);
+  if (!court.allDefeated) {
+    emit(
+      'warden',
+      `High Tamer Godfrey Vane looks down from the royal terrace and bids you finish the Court of Four first — ${court.nextMember.name} still awaits your challenge in the hall below.`,
+    );
+    return { ok: true, available: false, defeated: false, blocked: 'court-incomplete', events };
+  }
+
+  emit(
+    'warden',
+    'High Tamer Godfrey Vane, sitting High Tamer of the Crown, awaits on the summit terrace with his six-monster royal line to test the bearer of the Sovereign Seal before opening the road home.',
+  );
+  return { ok: true, available: true, defeated: false, events };
+}
+
+/**
+ * Crownspire: challenge High Tamer Godfrey Vane (requires Court of Four defeated).
+ */
+function challengeHighTamer(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'crownspire') {
+    emit('error', 'You must stand on Crownspire\'s summit terrace to challenge High Tamer Godfrey Vane.');
+    return { ok: false, available: false, encounter: null, events };
+  }
+
+  if (isHighTamerDefeated(state)) {
+    emit(
+      'warden',
+      'High Tamer Godfrey Vane clasps your wrist and declares that you have already proven yourself above the Crown\'s champion; the royal coach stands ready to bear you home to Hollowbrook.',
+    );
+    return { ok: true, available: false, defeated: true, encounter: null, events };
+  }
+
+  const court = getCourtStatus(state);
+  if (!court.allDefeated) {
+    emit(
+      'warning',
+      `The royal guards before the summit terrace stay your step; you must first defeat all four members of the Court of Four — beginning with ${court.nextMember.name} — and earn the Sovereign Seal.`,
+    );
+    return { ok: false, available: false, blocked: 'court-incomplete', encounter: null, events };
+  }
+
+  if (state.party.length === 0 || !hasConsciousMonster(state)) {
+    emit(
+      'warning',
+      'High Tamer Godfrey Vane lowers his banner and bids you tend your party at Crownspire\'s Court Infirmary before facing his royal six.',
+    );
+    return { ok: false, available: false, blocked: 'party-fainted', encounter: null, events };
+  }
+
+  emit(
+    'warden',
+    'High Tamer Godfrey Vane steps into the mountain wind beneath the Crown\'s standard and declares that if your party can endure his finest six, he will open the royal coach straight home to Hollowbrook!',
+  );
+
+  const encounter = {
+    kind: 'high-tamer',
+    role: 'high-tamer',
+    wardenId: HIGH_TAMER.id,
+    wardenName: HIGH_TAMER.name,
+    wardenTitle: HIGH_TAMER.title,
+    townId: 'crownspire',
+    specialty: HIGH_TAMER.specialty,
+    defeatedFlag: HIGH_TAMER.defeatedFlag,
+    battleOptions: {
+      canFlee: false,
+      canSeal: false,
+      isWarden: true,
+      wardenId: HIGH_TAMER.id,
+      wardenName: HIGH_TAMER.name,
+    },
+  };
+
+  return {
+    ok: true,
+    available: true,
+    defeated: false,
+    encounter,
+    events,
+  };
+}
+
+/**
+ * Crownspire -> Hollowbrook: direct royal coach / wayfare beat unlocked after
+ * defeating High Tamer Godfrey Vane. Zero wild encounters.
+ */
+function takeRoyalCoachHome(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'crownspire') {
+    emit('error', 'The royal coach for Hollowbrook departs from the summit gate of Crownspire, not here.');
+    return { ok: false, moved: false, location: state.player.location, events };
+  }
+
+  if (!isHighTamerDefeated(state)) {
+    emit(
+      'warning',
+      'The royal coachman shakes his head beside the harnessed horses; the direct wayfare coach to Hollowbrook opens only on High Tamer Godfrey Vane\'s leave after you best the Court of Four and the High Tamer himself.',
+    );
+    return {
+      ok: false,
+      moved: false,
+      location: state.player.location,
+      blocked: 'high-tamer-not-defeated',
+      events,
+    };
+  }
+
+  state.player.location = 'hollowbrook';
+  state.flags.lastSafeTown = 'hollowbrook';
+  state.flags.roadStep = 0;
+  state.flags.rodeRoyalCoachHome = true;
+  state.flags.visitedHollowbrook = true;
+
+  emit(
+    'travel',
+    'You board the royal coach at Crownspire\'s summit gate, and beneath the Crown\'s escorts it carries you smoothly south past every pass and road without a single wild encounter.',
+  );
+  if (state.flags.boundOneBound) {
+    emit(
+      'travel',
+      'The coach rolls to a halt before the newly raised limestone watch-gate of walled Hollowbrook, where the village crest gleams above the arch in peaceful twilight.',
+    );
+  } else {
+    emit(
+      'travel',
+      'The coach rolls to a halt along the familiar lane of Hollowbrook, where the Sovereign Seal pulses warm at your belt and the shadowed hills of The Binding Hollow wait behind the village.',
+    );
+  }
+
+  return { ok: true, moved: true, location: 'hollowbrook', place: PLACES.hollowbrook, events };
+}
+
+/**
+ * Hollowbrook -> Crownspire: return royal coach once High Tamer Godfrey Vane
+ * has opened the direct wayfare route (convenient post-game free roam).
+ */
+function takeRoyalCoachToCrownspire(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'hollowbrook') {
+    emit('error', 'The return royal coach to Crownspire boards from the village lane in Hollowbrook, not here.');
+    return { ok: false, moved: false, location: state.player.location, events };
+  }
+
+  if (!isHighTamerDefeated(state)) {
+    emit(
+      'warning',
+      'No royal coach runs from Hollowbrook to Crownspire until you have climbed the realm and earned High Tamer Godfrey Vane\'s leave.',
+    );
+    return {
+      ok: false,
+      moved: false,
+      location: state.player.location,
+      blocked: 'high-tamer-not-defeated',
+      events,
+    };
+  }
+
+  state.player.location = 'crownspire';
+  state.flags.lastSafeTown = 'crownspire';
+  state.flags.roadStep = 4;
+  state.flags.visitedCrownspire = true;
+
+  emit(
+    'travel',
+    'You board the royal coach in Hollowbrook and ride smoothly north under the Crown\'s banner all the way back to the summit gates of Crownspire without encounter.',
+  );
+  emit('travel', PLACES.crownspire.arrivalText);
+
+  return { ok: true, moved: true, location: 'crownspire', place: PLACES.crownspire, events };
+}
+
+/**
+ * The Binding Hollow: inspect the ancient stone ring behind Hollowbrook.
+ */
+function inspectBindingHollow(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'binding-hollow') {
+    emit('error', 'The sunken ward-stones of The Binding Hollow lie in the hills behind Hollowbrook, not here.');
+    return { ok: false, bound: isBoundOneBound(state), events };
+  }
+
+  if (state.flags.boundOneBound) {
+    emit(
+      'story',
+      'You stand beside the quieted stone ring of The Binding Hollow where the Sovereign Seal pressed the Bound One back beneath the hills, and inside your satchel rests the final page of the Bestiary written in your own hand.',
+    );
+    return { ok: true, bound: true, events };
+  }
+
+  emit(
+    'story',
+    'Cracks spiderweb the sunken ward-stones of The Binding Hollow, and a cold tremor rises through your boots as the Bound One strains beneath the hill — hold the Sovereign Seal ready and begin the binding rite when your party is prepared.',
+  );
+  return { ok: true, bound: false, events };
+}
+
+/**
+ * The Binding Hollow: begin the scripted story finale against the Bound One.
+ * Returns an encounter descriptor for battle's runBattle() with canSeal=false,
+ * canFlee=false, isBindingRite=true, skipBestiary=true (never in Bestiary).
+ */
+function beginBindingRite(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'binding-hollow') {
+    emit('error', 'You must stand inside The Binding Hollow behind Hollowbrook to perform the binding rite.');
+    return { ok: false, encounter: null, events };
+  }
+
+  if (state.flags.boundOneBound) {
+    emit(
+      'story',
+      'The Binding Hollow rests in deep silence; the Bound One is already bound beneath the hills, your own handwritten final page closes the Bestiary, and Hollowbrook stands safe behind its new walls.',
+    );
+    return { ok: true, alreadyBound: true, encounter: null, events };
+  }
+
+  if (!canEnterBindingHollow(state)) {
+    emit(
+      'warning',
+      'Without the Sovereign Seal in your hand, the eight torn pages cannot close the earth beneath The Binding Hollow.',
+    );
+    return { ok: false, blocked: 'missing-sovereign-seal', encounter: null, events };
+  }
+
+  if (state.party.length === 0 || !hasConsciousMonster(state)) {
+    emit(
+      'warning',
+      'Every monster on your belt is spent; descend to Hollowbrook to rest at home or visit the village healer before beginning the binding rite.',
+    );
+    return { ok: false, blocked: 'party-fainted', encounter: null, events };
+  }
+
+  emit(
+    'story',
+    'You walk alone into the center of the sunken stone ring, lay the eight torn pages upon the earth, and lift the Sovereign Seal as the hillside shudders open before you!',
+  );
+
+  const encounter = {
+    kind: 'binding-rite',
+    enemyTeam: null,
+    battleOptions: {
+      canFlee: false,
+      canSeal: false,
+      isWarden: false,
+      isBindingRite: true,
+      skipBestiary: true,
+      bindingTurns: 5,
+    },
+  };
+
+  return {
+    ok: true,
+    alreadyBound: false,
+    encounter,
+    events,
+  };
+}
+
+/**
+ * Hollowbrook (post-binding): inspect Hollowbrook's newly granted walls and village crest.
+ */
+function inspectHollowbrookWalls(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.player.location !== 'hollowbrook') {
+    emit('error', "Hollowbrook's stone walls stand around your home village of Hollowbrook, not here.");
+    return { ok: false, events };
+  }
+
+  if (!state.flags.boundOneBound) {
+    emit(
+      'narration',
+      'Hollowbrook still stands unwalled beneath the hills, protected only by hearth-light and the hope that a tamer will renew the ancient binding.',
+    );
+    return { ok: true, walled: false, events };
+  }
+
+  emit(
+    'story',
+    'Freshly mortared limestone walls now ring Hollowbrook from lane to hillside, and above the timbered watch-gate hangs the Crown\'s newly granted crest of Hollowbrook in honor of the tamer who bound the Bound One.',
+  );
+  emit(
+    'story',
+    'Neighbors nod in gratitude as the watch walks the parapet, knowing their village is no longer written off by the realm — and the open roads of the first country remain yours to travel whenever you please.',
+  );
+  return { ok: true, walled: true, events };
+}
+
+/**
+ * Final story ending summary helper (mirrors runDemoEnding for the UI ending panel
+ * once flags.boundOneBound is true; free roam continues afterward).
+ */
+function runFinalEnding(state, options = {}) {
+  ensureWorldStateShape(state);
+  const { events, emit } = createEventCollector(options);
+
+  if (state.flags.finalEndingSeen) {
+    return { ok: false, shown: false, alreadySeen: true, events };
+  }
+  if (!state.flags.boundOneBound) {
+    return { ok: false, shown: false, alreadySeen: false, events };
+  }
+
+  state.flags.finalEndingSeen = true;
+
+  const crestCount = (state.player.badges.crests || []).length;
+  const pageCount = (state.player.badges.pages || []).length;
+  const boundCount = state.party.length + state.storage.length;
+  const sealedCount = Object.values(state.bestiary.sealed || {}).filter(Boolean).length;
+
+  emit(
+    'story',
+    'The Bound One sleeps beneath the quieted hills of The Binding Hollow, sealed by the eight torn pages and the Sovereign Seal, never caught and never entered among the creatures of the Bestiary.',
+  );
+  emit(
+    'story',
+    'In your own hand, the final binding page now closes your Bestiary, and the Crown has granted Hollowbrook its limestone walls and its own village crest.',
+  );
+  emit(
+    'narration',
+    `You stand victorious with ${crestCount} warden crests, ${pageCount} torn pages restored, ${boundCount} bound ${boundCount === 1 ? 'monster' : 'monsters'} in your keeping, and ${sealedCount} sealed Bestiary ${sealedCount === 1 ? 'page' : 'pages'}.`,
+  );
+  emit(
+    'narration',
+    'Your chronicle is complete yet never closed: newly walled Hollowbrook, Crownspire, and every road across the first country remain open for free roam.',
+  );
+
+  return {
+    ok: true,
+    shown: true,
+    alreadySeen: false,
+    crests: crestCount,
+    pages: pageCount,
+    boundCount,
+    sealedCount,
+    events,
+  };
+}
+
 function resolveTownWarden(state, options = {}) {
   if (options.wardenId && WARDENS[options.wardenId]) {
     return WARDENS[options.wardenId];
@@ -20008,9 +31755,13 @@ function inspectWardenGate(state, options = {}) {
     return { ok: true, available: false, defeated: true, warden, events };
   }
 
+  const wardenPronoun =
+    warden.id === 'maudlin-pyke' || warden.id === 'ysolt-marrow' || warden.id === 'odile-brandt'
+      ? 'her'
+      : 'his';
   emit(
     'warden',
-    `${warden.name}, ${warden.title}, waits beside the ${townName} Warden Gate with ${warden.id === 'maudlin-pyke' ? 'her' : 'his'} ${warden.specialty}-type monsters ready to test any challenger for the ${warden.crestName} and the ${warden.pageName}.`,
+    `${warden.name}, ${warden.title}, waits beside the ${townName} Warden Gate with ${wardenPronoun} ${warden.specialty}-type monsters ready to test any challenger for the ${warden.crestName} and the ${warden.pageName}.`,
   );
   return { ok: true, available: true, defeated: false, warden, events };
 }
@@ -20041,9 +31792,13 @@ function challengeWarden(state, options = {}) {
   }
 
   if (state.party.length === 0 || !hasConsciousMonster(state)) {
+    const wardenPronoun =
+      warden.id === 'maudlin-pyke' || warden.id === 'ysolt-marrow' || warden.id === 'odile-brandt'
+        ? 'her'
+        : 'his';
     emit(
       'warning',
-      `${warden.name} lowers ${warden.id === 'maudlin-pyke' ? 'her' : 'his'} staff and tells you to mend your party at ${townName}'s Healer's Hall before seeking the ${warden.crestName}.`,
+      `${warden.name} lowers ${wardenPronoun} staff and tells you to mend your party at ${townName}'s Healer's Hall before seeking the ${warden.crestName}.`,
     );
     return { ok: false, available: false, defeated: false, encounter: null, events };
   }
@@ -20058,10 +31813,40 @@ function challengeWarden(state, options = {}) {
       'warden',
       `${warden.name}, ${warden.title}, raises her iron lantern beside the fen gate and declares that only a tamer who endures her venomous river brood may claim the ${warden.crestName} and the ${warden.pageName}!`,
     );
-  } else {
+  } else if (warden.id === 'cassian-vole') {
     emit(
       'warden',
       `${warden.name}, ${warden.title}, steps forward beneath the thorn arch and declares that only a tamer who endures his briar-crowned line may claim the ${warden.crestName} and the ${warden.pageName}!`,
+    );
+  } else if (warden.id === 'severin-quill') {
+    emit(
+      'warden',
+      `${warden.name}, ${warden.title}, tightens his sea-cloak on the harbor rampart and declares that only a tamer who weathers his gale-and-tide brood may claim the ${warden.crestName} and the ${warden.pageName}!`,
+    );
+  } else if (warden.id === 'tam-aldercroft') {
+    emit(
+      'warden',
+      `${warden.name}, ${warden.title}, plants his iron-shod staff beside the forge gate and declares that only a tamer who breaks his earth-and-stone line may claim the ${warden.crestName} and the ${warden.pageName}!`,
+    );
+  } else if (warden.id === 'ysolt-marrow') {
+    emit(
+      'warden',
+      `${warden.name}, ${warden.title}, lifts a silver censer beside the barrow gate and declares that only a tamer whose courage holds against her restless dead may claim the ${warden.crestName} and the ${warden.pageName}!`,
+    );
+  } else if (warden.id === 'odile-brandt') {
+    emit(
+      'warden',
+      `${warden.name}, ${warden.title}, plants her frost-rimed halberd before the ice gate and declares that only a tamer who endures the bite of her winter brood may claim the ${warden.crestName} and the ${warden.pageName}!`,
+    );
+  } else if (warden.id === 'ruprecht-hallow') {
+    emit(
+      'warden',
+      `${warden.name}, ${warden.title}, draws back his scale-trimmed mantle beneath the royal arch and declares that only a tamer worthy of facing his ancient dragons may claim the ${warden.crestName} and the ${warden.pageName}!`,
+    );
+  } else {
+    emit(
+      'warden',
+      `${warden.name}, ${warden.title}, steps forward and declares that only a tamer who endures his trial may claim the ${warden.crestName} and the ${warden.pageName}!`,
     );
   }
 
@@ -20525,6 +32310,14 @@ __exports.ENCOUNTER_TABLES = ENCOUNTER_TABLES;
 __exports.getEncounterTable = getEncounterTable;
 __exports.isWardenDefeated = isWardenDefeated;
 __exports.markWardenDefeated = markWardenDefeated;
+__exports.getCrestRegistryStatus = getCrestRegistryStatus;
+__exports.hasAllEightCrests = hasAllEightCrests;
+__exports.canEnterLongStair = canEnterLongStair;
+__exports.isCourtMemberDefeated = isCourtMemberDefeated;
+__exports.getCourtStatus = getCourtStatus;
+__exports.isHighTamerDefeated = isHighTamerDefeated;
+__exports.canEnterBindingHollow = canEnterBindingHollow;
+__exports.isBoundOneBound = isBoundOneBound;
 __exports.describeLocation = describeLocation;
 __exports.getAvailableActions = getAvailableActions;
 __exports.moveTo = moveTo;
@@ -20541,6 +32334,28 @@ __exports.sellItem = sellItem;
 __exports.useDraught = useDraught;
 __exports.useSalve = useSalve;
 __exports.visitReedCuttersGuild = visitReedCuttersGuild;
+__exports.visitGullhavenHarbor = visitGullhavenHarbor;
+__exports.visitRodKeeper = visitRodKeeper;
+__exports.takeTidewaterFerry = takeTidewaterFerry;
+__exports.visitIronholtSmiths = visitIronholtSmiths;
+__exports.inspectMineHead = inspectMineHead;
+__exports.visitGraveyardWatch = visitGraveyardWatch;
+__exports.visitNameKeeper = visitNameKeeper;
+__exports.renameMonster = renameMonster;
+__exports.visitFrozenMere = visitFrozenMere;
+__exports.visitWinterStores = visitWinterStores;
+__exports.visitBeaconTower = visitBeaconTower;
+__exports.visitCrestRegistry = visitCrestRegistry;
+__exports.inspectCourtOfFour = inspectCourtOfFour;
+__exports.challengeCourtMember = challengeCourtMember;
+__exports.inspectHighTamer = inspectHighTamer;
+__exports.challengeHighTamer = challengeHighTamer;
+__exports.takeRoyalCoachHome = takeRoyalCoachHome;
+__exports.takeRoyalCoachToCrownspire = takeRoyalCoachToCrownspire;
+__exports.inspectBindingHollow = inspectBindingHollow;
+__exports.beginBindingRite = beginBindingRite;
+__exports.inspectHollowbrookWalls = inspectHollowbrookWalls;
+__exports.runFinalEnding = runFinalEnding;
 __exports.inspectWardenGate = inspectWardenGate;
 __exports.challengeWarden = challengeWarden;
 __exports.runDemoEnding = runDemoEnding;
@@ -20554,6 +32369,7 @@ __exports.swapPartyAndStorage = swapPartyAndStorage;
 __exports.describeStorage = describeStorage;
 
 });
+
 __require('ui/app.js');
 if (typeof globalThis !== 'undefined') { globalThis.__SEALBOUND_BUNDLE__ = { require: __require }; }
 })();
