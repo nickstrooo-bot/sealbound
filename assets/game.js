@@ -14832,6 +14832,661 @@ const SPRITES = {
     <path d="M34 37 L22 35 M34 40 L23 43 M66 37 L78 35 M66 40 L77 43" stroke="#6f6c7d" stroke-width="1.4" stroke-linecap="round"/>
     <circle cx="20" cy="48" r="3.4" fill="#b8e3eb" opacity="0.7"/><circle cx="20" cy="48" r="1.6" fill="#eefafc"/>
     <circle cx="81" cy="28" r="2.8" fill="#c7b5eb" opacity="0.75"/><circle cx="81" cy="28" r="1.3" fill="#f4effc"/>`),
+
+  // --- Sprite Run 2 (Dec 30, 2026): Z2+Z3 evolved forms & Warden teams ---
+  // An ancient raven who has watched a hundred years of roads and remembers every traveler on them.
+  'elder-raven': S(`
+    <path d="M58 58 L91 66 L74 74 L89 77 L61 78 Z" fill="#1e1f26"/>
+    <path d="M62 64 L85 71" stroke="#4f5260" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M30 80 Q 48 76 66 80 L70 90 L26 90 Z" fill="#8d8a80"/>
+    <path d="M35 83 Q 48 80 61 83" stroke="#6e6b62" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    <ellipse cx="50" cy="54" rx="22" ry="20" fill="#282933" transform="rotate(-14 50 54)"/>
+    <path d="M40 44 Q 60 40 72 56 Q 63 69 44 65 Z" fill="#323440"/>
+    <path d="M48 49 Q 59 48 68 56 M46 56 Q 57 56 66 62" stroke="#5c5f70" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+    <path d="M30 46 L24 53 L31 54 L26 60 L35 59 L32 64 L41 61 Z" fill="#23242c"/>
+    <circle cx="34" cy="33" r="13.5" fill="#2e2f3a"/>
+    <path d="M26 23 Q 36 18 46 25 Q 38 25 28 28 Z" fill="#707382"/>
+    <path d="M22 30 Q 12 31 6 38 Q 14 40 23 39 Z" fill="#c9a227"/>
+    <path d="M10 37 Q 16 35 23 36" stroke="#997818" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+    <path d="M27 28 L35 29" stroke="#5c5f70" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="31" cy="32" r="3" fill="#f2ead2"/>
+    <circle cx="30.6" cy="32" r="1.4" fill="#101014"/>
+    <path d="M41 70 L39 81 M39 81 L34 83 M39 81 L43 83 M53 71 L55 81 M55 81 L51 83 M55 81 L60 83" stroke="#1e1f26" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="75" cy="87" r="3.4" fill="#ffd94d"/>
+    <circle cx="82" cy="89" r="2.4" fill="#9fd8e8"/>
+    <circle cx="22" cy="88" r="2.6" fill="#d9a843"/>`),
+  // The forest lord of Slavic lore, who leads travelers astray and guards the deep woods as his own hall.
+  leshy: S(`
+    <circle cx="50" cy="24" r="17" fill="#3f7536"/>
+    <circle cx="30" cy="28" r="13" fill="#4c8a41"/>
+    <circle cx="70" cy="28" r="13" fill="#4c8a41"/>
+    <circle cx="50" cy="17" r="11" fill="#5da24f"/>
+    <path d="M41 34 Q 30 20 18 14 M31 24 L25 11 M59 34 Q 70 20 82 14 M69 24 L75 11" fill="none" stroke="#59432f" stroke-width="4" stroke-linecap="round"/>
+    <path d="M22 18 L15 20 M78 18 L85 20" stroke="#4f3b29" stroke-width="2" stroke-linecap="round"/>
+    <path d="M81 26 L79 89" stroke="#5e4631" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M81 30 Q 88 22 92 27 Q 87 34 81 32 Z" fill="#6fb75e"/>
+    <path d="M33 44 Q 20 49 18 62" fill="none" stroke="#6b523b" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M34 42 Q 19 46 15 68 L24 65 L27 72 L34 55 Z" fill="#4c8a41"/>
+    <path d="M68 42 Q 80 48 82 58" fill="none" stroke="#6b523b" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M33 38 Q 50 34 67 38 L71 78 Q 50 84 29 78 Z" fill="#6b523b"/>
+    <path d="M34 40 Q 50 36 66 40 L63 54 Q 50 57 37 54 Z" fill="#755a41"/>
+    <path d="M34 52 Q 50 55 66 52 L60 76 L54 69 L50 80 L45 70 L39 76 Z" fill="#5da24f"/>
+    <path d="M42 56 L40 69 M50 57 L50 74 M58 56 L60 68" stroke="#457d3b" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M36 76 Q 25 84 18 89 M44 79 L40 90 M56 79 L60 90 M64 76 Q 74 84 82 89" fill="none" stroke="#59432f" stroke-width="4.8" stroke-linecap="round"/>
+    <path d="M40 42 L47 44 M60 42 L53 44" stroke="#453323" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="43.5" cy="46" r="3" fill="#d9f088"/>
+    <circle cx="56.5" cy="46" r="3" fill="#d9f088"/>
+    <circle cx="43.5" cy="46" r="1.2" fill="#20301c"/>
+    <circle cx="56.5" cy="46" r="1.2" fill="#20301c"/>
+    <ellipse cx="22" cy="52" rx="5" ry="2.8" fill="#6fb75e" transform="rotate(-24 22 52)"/>
+    <ellipse cx="73" cy="45" rx="5" ry="2.8" fill="#79c168" transform="rotate(20 73 45)"/>`),
+  // The salamander of legend, born in fire and at home in the heart of the furnace, unburned by any flame.
+  'great-salamander': S(`
+    <path d="M34 48 L41 25 L49 41 L57 18 L65 39 L74 24 L80 44 L88 32 L87 54 L66 58 L38 54 Z" fill="#e8581e"/>
+    <path d="M38 50 L43 33 L50 44 L57 27 L64 43 L73 32 L78 47 L84 39 L83 55 L40 55 Z" fill="#ff962e"/>
+    <path d="M44 50 L56 35 L64 46 L72 38 L78 51 Z" fill="#ffd966"/>
+    <path d="M64 68 Q 92 78 91 50 Q 90 36 77 41 Q 86 54 73 61 Z" fill="#33302d"/>
+    <path d="M84 40 Q 93 30 88 21 Q 81 28 80 38 Z" fill="#ff7326"/>
+    <ellipse cx="52" cy="64" rx="26" ry="16" fill="#3d3a36"/>
+    <ellipse cx="48" cy="72" rx="19" ry="8" fill="#d97532"/>
+    <ellipse cx="46" cy="74" rx="12" ry="4.5" fill="#ffab47" opacity="0.85"/>
+    <path d="M36 75 L31 89 M46 77 L45 89 M61 77 L62 89 M70 74 L75 89" stroke="#2e2b29" stroke-width="5.4" stroke-linecap="round"/>
+    <path d="M34 55 Q 28 38 23 36 L34 35 Q 41 44 43 56 Z" fill="#423f3b"/>
+    <path d="M27 29 L36 18 L34 31 Z M21 30 L27 19 L28 32 Z" fill="#2e2b29"/>
+    <path d="M26 28 L33 21 L32 30 Z" fill="#ff8a3d"/>
+    <ellipse cx="23" cy="39" rx="13.5" ry="10.5" fill="#4a4641"/>
+    <ellipse cx="13" cy="43" rx="6" ry="4.5" fill="#423f3b"/>
+    <circle cx="20" cy="37" r="3" fill="#ffd966"/>
+    <circle cx="19.5" cy="37" r="1.2" fill="#241610"/>
+    <path d="M10 46 Q 17 49 26 45" fill="none" stroke="#262320" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="48" cy="59" r="3.2" fill="#ff8a3d"/><circle cx="58" cy="58" r="2.8" fill="#ffba42"/><circle cx="67" cy="62" r="2.4" fill="#ff7326"/>
+    <path d="M15 89 Q 20 79 25 89 Q 31 81 36 89 M68 89 Q 73 79 79 89 Q 84 82 88 89" fill="#ff8a3d" opacity="0.85"/>
+    <path d="M18 89 Q 21 83 24 89 M71 89 Q 74 83 78 89" fill="#ffd966" opacity="0.9"/>`),
+  // The drowning horse of Scottish lore. Whoever mounts it cannot let go, and the water is never far.
+  kelpie: S(`
+    <path d="M68 54 Q 90 46 93 68 Q 90 82 76 80 Q 84 69 78 61 Z" fill="#275373"/>
+    <path d="M72 58 Q 89 54 88 73 Q 84 79 78 76 M76 62 Q 92 64 90 79" fill="none" stroke="#3d7d6e" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M35 19 Q 55 16 61 34 Q 53 40 50 47 Q 63 45 66 57 Q 51 60 43 52 Z" fill="#32695e"/>
+    <path d="M38 23 Q 52 22 56 35 M46 43 Q 58 45 61 55 M56 34 Q 63 39 61 48" fill="none" stroke="#7fc4de" stroke-width="2" stroke-linecap="round"/>
+    <ellipse cx="53" cy="60" rx="23" ry="14" fill="#346c94" transform="rotate(-8 53 60)"/>
+    <path d="M33 56 L26 22 Q 39 20 46 36 L47 55 Z" fill="#3f7fae"/>
+    <path d="M35 66 Q 23 70 19 82 M43 68 L40 86 M61 68 L62 86 M70 65 L75 86" stroke="#29597a" stroke-width="4.8" stroke-linecap="round"/>
+    <ellipse cx="19" cy="83" rx="3.4" ry="2.4" fill="#193345"/>
+    <ellipse cx="40" cy="86" rx="3.4" ry="2.4" fill="#193345"/>
+    <ellipse cx="62" cy="86" rx="3.4" ry="2.4" fill="#193345"/>
+    <ellipse cx="75" cy="86" rx="3.4" ry="2.4" fill="#193345"/>
+    <ellipse cx="25" cy="24" rx="12" ry="8.5" fill="#4f8fba" transform="rotate(-22 25 24)"/>
+    <path d="M27 16 Q 29 7 35 9 Q 35 15 31 19 Z" fill="#29597a"/>
+    <path d="M21 17 Q 18 9 23 7 Q 27 12 25 16 Z" fill="#346c94"/>
+    <path d="M12 29 L21 24 L25 32 L14 35 Z" fill="#3f7fae"/>
+    <path d="M13 33 L21 31" stroke="#e6f5fa" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="24" cy="22" r="3.2" fill="#e6f5fa"/>
+    <circle cx="23" cy="22" r="1.6" fill="#10212b"/>
+    <path d="M20 19 L28 21" stroke="#275373" stroke-width="2" stroke-linecap="round"/>
+    <path d="M44 58 Q 48 67 45 73 M58 56 Q 62 65 60 72" fill="none" stroke="#3d7d6e" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M12 85 Q 25 79 38 85 Q 50 79 63 85 Q 76 79 88 85 L86 90 L14 90 Z" fill="#3b78a6" opacity="0.9"/>
+    <path d="M14 85 Q 26 81 38 85 Q 50 81 63 85 Q 75 81 86 85" fill="none" stroke="#9fd8e8" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="15" cy="77" r="2" fill="#9fd8e8" opacity="0.8"/><circle cx="25" cy="74" r="1.5" fill="#9fd8e8" opacity="0.75"/>`),
+  // The omen himself: red eyes in the dark before disaster, gone before anyone can ask what he saw.
+  mothman: S(`
+    <path d="M44 42 L10 18 Q 5 38 14 54 L8 68 Q 24 76 42 64 Z" fill="#2d2730"/>
+    <path d="M56 42 L90 18 Q 95 38 86 54 L92 68 Q 76 76 58 64 Z" fill="#2d2730"/>
+    <path d="M42 44 L16 25 Q 13 38 20 50 L39 58 Z" fill="#3f3745"/>
+    <path d="M58 44 L84 25 Q 87 38 80 50 L61 58 Z" fill="#3f3745"/>
+    <circle cx="24" cy="39" r="5.5" fill="#dfd9c7" opacity="0.85"/>
+    <circle cx="76" cy="39" r="5.5" fill="#dfd9c7" opacity="0.85"/>
+    <circle cx="24" cy="39" r="2.5" fill="#241c1f"/>
+    <circle cx="76" cy="39" r="2.5" fill="#241c1f"/>
+    <path d="M16 62 Q 25 65 36 58 M84 62 Q 75 65 64 58" fill="none" stroke="#c7bfa8" stroke-width="2" stroke-linecap="round" opacity="0.75"/>
+    <path d="M43 24 Q 36 11 27 12 M57 24 Q 64 11 73 12" fill="none" stroke="#4a404f" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M35 16 L31 19 M31 13 L28 16 M65 16 L69 19 M69 13 L72 16" stroke="#4a404f" stroke-width="1.6" stroke-linecap="round"/>
+    <ellipse cx="50" cy="60" rx="13" ry="23" fill="#241c1f"/>
+    <path d="M36 42 Q 50 36 64 42 L61 51 Q 50 56 39 51 Z" fill="#ece7d8"/>
+    <path d="M40 48 L44 54 L50 50 L56 54 L60 48" fill="#dfd9c7"/>
+    <ellipse cx="50" cy="33" rx="11.5" ry="10.5" fill="#241c1f"/>
+    <circle cx="44" cy="33" r="4.4" fill="#d9443d" opacity="0.45"/>
+    <circle cx="56" cy="33" r="4.4" fill="#d9443d" opacity="0.45"/>
+    <circle cx="44" cy="33" r="2.7" fill="#e64e45"/>
+    <circle cx="56" cy="33" r="2.7" fill="#e64e45"/>
+    <circle cx="44" cy="33" r="1" fill="#ffe6d9"/>
+    <circle cx="56" cy="33" r="1" fill="#ffe6d9"/>
+    <path d="M44 80 L42 89 M56 80 L58 89" stroke="#241c1f" stroke-width="3.4" stroke-linecap="round"/>`),
+  // The nine-tailed fox of Japanese lore: illusionist, trickster, and very, very old.
+  'nine-tailed-kitsune': S(`
+    <path d="M46 61 Q 22 44 13 24 Q 21 20 30 30 Q 39 43 46 61 Z" fill="#c4622d"/>
+    <path d="M13 24 Q 21 20 25 26 Q 18 30 13 24 Z" fill="#f2e6d0"/>
+    <path d="M48 59 Q 33 34 28 13 Q 36 12 42 25 Q 46 41 48 59 Z" fill="#d6733b"/>
+    <path d="M28 13 Q 36 12 38 19 Q 31 21 28 13 Z" fill="#f2e6d0"/>
+    <path d="M51 58 Q 44 28 45 9 Q 53 10 55 25 Q 55 41 51 58 Z" fill="#e08046"/>
+    <path d="M45 9 Q 53 10 54 17 Q 47 18 45 9 Z" fill="#f2e6d0"/>
+    <path d="M54 58 Q 59 29 63 11 Q 71 14 67 29 Q 62 44 54 58 Z" fill="#c4622d"/>
+    <path d="M63 11 Q 71 14 69 21 Q 63 20 63 11 Z" fill="#f2e6d0"/>
+    <path d="M56 60 Q 71 35 79 20 Q 85 26 77 38 Q 68 50 56 60 Z" fill="#d6733b"/>
+    <path d="M79 20 Q 85 26 81 32 Q 75 29 79 20 Z" fill="#f2e6d0"/>
+    <path d="M58 62 Q 80 44 90 33 Q 93 41 82 50 Q 71 58 58 62 Z" fill="#e08046"/>
+    <path d="M90 33 Q 93 41 86 45 Q 83 39 90 33 Z" fill="#f2e6d0"/>
+    <path d="M59 65 Q 84 56 94 49 Q 94 57 83 63 Q 71 66 59 65 Z" fill="#c4622d"/>
+    <path d="M94 49 Q 94 57 87 59 Q 86 53 94 49 Z" fill="#f2e6d0"/>
+    <path d="M58 69 Q 83 67 93 64 Q 91 72 80 73 Q 68 73 58 69 Z" fill="#d6733b"/>
+    <path d="M93 64 Q 91 72 84 72 Q 84 66 93 64 Z" fill="#f2e6d0"/>
+    <path d="M56 72 Q 79 77 88 79 Q 83 85 73 82 Q 64 78 56 72 Z" fill="#e08046"/>
+    <path d="M88 79 Q 83 85 77 82 Q 79 77 88 79 Z" fill="#f2e6d0"/>
+    <ellipse cx="46" cy="70" rx="18" ry="13" fill="#d6733b"/>
+    <ellipse cx="35" cy="69" rx="9" ry="10.5" fill="#f2e6d0"/>
+    <path d="M35 78 L33 89 M42 79 L42 89 M54 79 L55 89 M60 78 L62 89" stroke="#4a3328" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M28 45 L22 26 L37 42 Z" fill="#c4622d"/>
+    <path d="M38 45 L46 26 L48 45 Z" fill="#d6733b"/>
+    <path d="M29 43 L25 31 L35 41 Z" fill="#f2e6d0"/>
+    <path d="M40 43 L45 31 L46 42 Z" fill="#f2e6d0"/>
+    <ellipse cx="35" cy="49" rx="11.5" ry="10" fill="#e08046"/>
+    <path d="M17 52 L27 48 L37 56 Q 27 59 19 55 Z" fill="#f2e6d0"/>
+    <ellipse cx="18" cy="52" rx="2.2" ry="1.6" fill="#241c18"/>
+    <path d="M27 46 L34 48" stroke="#4a3328" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="30.5" cy="49" r="2.4" fill="#d9a8f0"/>
+    <circle cx="30.5" cy="49" r="1.1" fill="#24182e"/>
+    <circle cx="13" cy="40" r="2.6" fill="#b996e0" opacity="0.85"/>
+    <circle cx="75" cy="13" r="2.6" fill="#f5dc78" opacity="0.9"/>
+    <circle cx="56" cy="7" r="2.2" fill="#b996e0" opacity="0.8"/>`),
+  // The three-headed hound who guards the gate of the dead, and lets nothing past in either direction.
+  cerberus: S(`
+    <path d="M72 60 Q 89 51 89 35" fill="none" stroke="#302b2a" stroke-width="5.6" stroke-linecap="round"/>
+    <path d="M89 35 Q 95 27 87 22 Q 82 29 86 36 Z" fill="#ff7326"/>
+    <path d="M88 33 Q 92 28 87 25 Q 85 29 87 33 Z" fill="#ffd966"/>
+    <ellipse cx="55" cy="65" rx="24" ry="16" fill="#3a3533"/>
+    <ellipse cx="43" cy="70" rx="11" ry="9" fill="#c96f35" opacity="0.9"/>
+    <path d="M39 76 L37 89 M49 77 L49 89 M62 77 L63 89 M71 76 L74 89" stroke="#302b2a" stroke-width="5.2" stroke-linecap="round"/>
+    <circle cx="37" cy="89" r="3.6" fill="#e87836"/><circle cx="49" cy="89" r="3.6" fill="#e87836"/>
+    <circle cx="63" cy="89" r="3.6" fill="#e87836"/><circle cx="74" cy="89" r="3.6" fill="#e87836"/>
+    <path d="M51 54 L59 32 L68 37 L63 56 Z" fill="#332e2c"/>
+    <path d="M59 29 L59 19 L65 27 Z M66 30 L72 20 L72 31 Z" fill="#2b2625"/>
+    <circle cx="64" cy="35" r="9.5" fill="#45403e"/>
+    <ellipse cx="73" cy="38" rx="5" ry="3.6" fill="#3d3836"/>
+    <circle cx="67" cy="33" r="2.2" fill="#ffd966"/><circle cx="67" cy="33" r="1" fill="#241610"/>
+    <path d="M40 53 L34 26 L46 29 L49 53 Z" fill="#3a3533"/>
+    <path d="M34 24 L31 13 L39 21 Z M41 23 L45 12 L47 23 Z" fill="#302b2a"/>
+    <circle cx="39" cy="28" r="10.5" fill="#4a4442"/>
+    <ellipse cx="28" cy="31" rx="5.5" ry="3.8" fill="#423d3b"/>
+    <path d="M24 33 L32 33 L30 36 L25 36 Z" fill="#241c1a"/>
+    <path d="M26 33 L27.5 35.5 L29 33" fill="#efe9db"/>
+    <circle cx="36" cy="26" r="2.4" fill="#ffb347"/><circle cx="36" cy="26" r="1.1" fill="#241610"/>
+    <path d="M34 58 L22 50 L28 65 L40 67 Z" fill="#423d3b"/>
+    <path d="M21 45 L18 35 L26 42 Z M28 45 L32 36 L33 46 Z" fill="#36312f"/>
+    <circle cx="24" cy="51" r="10.5" fill="#524c49"/>
+    <ellipse cx="14" cy="54" rx="5.8" ry="4.2" fill="#474240"/>
+    <path d="M10 56 L20 56 L17 61 L11 60 Z" fill="#241c1a"/>
+    <path d="M12 56 L13.8 59.5 L15.5 56 L17 59.5 L18.5 56" fill="#efe9db"/>
+    <circle cx="21" cy="49" r="2.4" fill="#ff6a33"/><circle cx="21" cy="49" r="1.1" fill="#241610"/>
+    <path d="M34 56 Q 48 61 63 54" fill="none" stroke="#24201f" stroke-width="3.6" stroke-linecap="round"/>
+    <circle cx="42" cy="58" r="1.6" fill="#8c8682"/><circle cx="50" cy="59" r="1.6" fill="#8c8682"/><circle cx="58" cy="56" r="1.6" fill="#8c8682"/>`),
+  // The golem of the old stories: stone, tireless, and obedient to the word written for it — exactly that word, no other.
+  'stone-golem': S(`
+    <path d="M29 47 Q 15 57 19 79" fill="none" stroke="#7d7061" stroke-width="11" stroke-linecap="round"/>
+    <path d="M71 47 Q 85 57 81 79" fill="none" stroke="#7d7061" stroke-width="11" stroke-linecap="round"/>
+    <circle cx="19" cy="80" r="6" fill="#6e6255"/>
+    <circle cx="81" cy="80" r="6" fill="#6e6255"/>
+    <circle cx="29" cy="47" r="8" fill="#87796a"/>
+    <circle cx="71" cy="47" r="8" fill="#87796a"/>
+    <path d="M28 43 Q 50 38 72 43 L68 78 Q 50 83 32 78 Z" fill="#918373"/>
+    <path d="M33 48 Q 50 44 67 48 L64 72 Q 50 75 36 72 Z" fill="#a39584"/>
+    <path d="M34 59 L44 62 L40 68 M63 54 L56 59" fill="none" stroke="#665a4d" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M40 77 L38 89 M60 77 L62 89" stroke="#75685a" stroke-width="9.5" stroke-linecap="round"/>
+    <ellipse cx="37" cy="90" rx="8.5" ry="3.4" fill="#665a4d"/>
+    <ellipse cx="63" cy="90" rx="8.5" ry="3.4" fill="#665a4d"/>
+    <path d="M35 38 Q 34 15 50 15 Q 66 15 65 38 Q 50 42 35 38 Z" fill="#9c8e7d"/>
+    <rect x="43" y="19" width="14" height="6.5" rx="1.8" fill="#665a4d"/>
+    <line x1="46" y1="22.3" x2="54" y2="22.3" stroke="#e8c47a" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="50" cy="22.3" r="1.4" fill="#f7dea3"/>
+    <circle cx="43.5" cy="30" r="2.7" fill="#2b241d"/>
+    <circle cx="56.5" cy="30" r="2.7" fill="#2b241d"/>
+    <circle cx="43.5" cy="30" r="1.1" fill="#e8c47a"/>
+    <circle cx="56.5" cy="30" r="1.1" fill="#e8c47a"/>
+    <path d="M44 36 L56 36" stroke="#594e43" stroke-width="2" stroke-linecap="round"/>`),
+  // The wild man of the North American woods, seen a thousand times and caught, before you, never.
+  sasquatch: S(`
+    <path d="M8 86 L15 62 L22 86 Z M80 86 L87 62 L94 86 Z" fill="#3f7536" opacity="0.8"/>
+    <path d="M10 75 L15 57 L20 75 Z M82 75 L87 57 L92 75 Z" fill="#4c8a41" opacity="0.85"/>
+    <path d="M58 46 Q 74 54 78 72" fill="none" stroke="#5e412c" stroke-width="10.5" stroke-linecap="round"/>
+    <path d="M43 68 L34 86 M57 68 L67 86" stroke="#573c28" stroke-width="10" stroke-linecap="round"/>
+    <ellipse cx="30" cy="88" rx="10" ry="4" fill="#47301f"/>
+    <ellipse cx="69" cy="88" rx="10" ry="4" fill="#47301f"/>
+    <ellipse cx="50" cy="54" rx="22" ry="24" fill="#735239" transform="rotate(-6 50 54)"/>
+    <path d="M29 48 L24 53 L30 57 M71 46 L77 51 L70 56 M31 62 L26 67 L33 69" fill="#735239"/>
+    <ellipse cx="47" cy="55" rx="12" ry="13" fill="#9c7c5b" transform="rotate(-6 47 55)"/>
+    <path d="M36 44 Q 25 56 29 73" fill="none" stroke="#694a33" stroke-width="10.5" stroke-linecap="round"/>
+    <circle cx="29" cy="74" r="5" fill="#523925"/>
+    <circle cx="78" cy="73" r="5" fill="#523925"/>
+    <path d="M36 28 Q 39 13 50 13 Q 61 13 64 28 Q 66 40 50 41 Q 34 40 36 28 Z" fill="#6b4c34"/>
+    <ellipse cx="47" cy="29" rx="10.5" ry="8.5" fill="#b0906c"/>
+    <path d="M37 24 Q 47 21 57 24 L56 27 Q 47 25 38 27 Z" fill="#5e412c"/>
+    <circle cx="43" cy="28" r="2.2" fill="#241c16"/>
+    <circle cx="51" cy="28" r="2.2" fill="#241c16"/>
+    <path d="M43 34 Q 47 33 51 34" fill="none" stroke="#5c402a" stroke-width="1.8" stroke-linecap="round"/>`),
+  // The screaming root of folklore. Pull it from the earth bare-handed and its cry is the last thing you hear.
+  mandrake: S(`
+    <path d="M50 38 Q 26 14 12 24 Q 24 44 50 42 Z" fill="#417a3a"/>
+    <path d="M50 38 Q 74 14 88 24 Q 76 44 50 42 Z" fill="#4f8f47"/>
+    <path d="M50 40 Q 38 14 42 8 Q 52 16 50 40 Z" fill="#5ca152"/>
+    <path d="M50 40 Q 62 14 58 8 Q 48 16 50 40 Z" fill="#6db560"/>
+    <path d="M26 26 L46 39 M74 26 L54 39 M46 18 L50 38" stroke="#855a91" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="38" cy="34" r="3" fill="#7d4b8c"/><circle cx="62" cy="34" r="3" fill="#7d4b8c"/><circle cx="50" cy="31" r="2.6" fill="#9a64ab"/>
+    <path d="M22 48 Q 16 55 21 63 M16 45 Q 10 55 15 66 M78 48 Q 84 55 79 63 M84 45 Q 90 55 85 66" fill="none" stroke="#a97db8" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+    <path d="M35 61 Q 20 55 19 44 M65 61 Q 80 55 81 44" fill="none" stroke="#a68a5e" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M19 44 L15 39 M19 44 L23 39 M81 44 L85 39 M81 44 L77 39" stroke="#967a50" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M40 76 L35 89 M45 78 L42 90 M55 78 L58 90 M60 76 L65 89" stroke="#a68a5e" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M34 52 Q 33 38 50 38 Q 67 38 66 52 Q 68 76 50 82 Q 32 76 34 52 Z" fill="#bfa377"/>
+    <path d="M38 68 Q 50 73 62 68 M40 75 Q 50 78 60 75" fill="none" stroke="#967a50" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M39 48 L47 52 M61 48 L53 52" stroke="#594330" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="43" cy="53" r="2.8" fill="#26201a"/>
+    <circle cx="57" cy="53" r="2.8" fill="#26201a"/>
+    <circle cx="43" cy="53" r="1" fill="#d9c0e0"/>
+    <circle cx="57" cy="53" r="1" fill="#d9c0e0"/>
+    <ellipse cx="50" cy="64" rx="6.5" ry="8.5" fill="#3b281c"/>
+    <ellipse cx="50" cy="66" rx="4" ry="4.5" fill="#6b3e52"/>
+    <ellipse cx="50" cy="89" rx="20" ry="4" fill="#6b513b"/>
+    <circle cx="31" cy="86" r="2.6" fill="#57402e"/><circle cx="70" cy="87" r="2.2" fill="#57402e"/>`),
+  // In the stories, a rooster's egg hatched by a serpent makes a Cockatrice: a serpent-bodied rooster whose crow kills, whose breath withers the crops, and whose gaze turns the living to stone.
+  cockatrice: S(`
+    <path d="M56 66 Q 90 79 93 52 Q 94 35 81 37 Q 89 51 74 59 Q 65 62 56 66 Z" fill="#2e5e3a"/>
+    <path d="M60 66 Q 89 74 90 52 Q 90 40 82 40" fill="none" stroke="#4c9159" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M81 37 L74 28 L85 33 Z" fill="#d84f3d"/>
+    <path d="M44 53 L56 17 L75 24 L67 40 L73 49 L53 56 Z" fill="#35613b"/>
+    <path d="M48 51 L57 23 L70 28 L63 40 L67 47 L53 53 Z" fill="#4c8a56"/>
+    <ellipse cx="46" cy="64" rx="20" ry="15" fill="#e8e2d4"/>
+    <path d="M51 54 Q 64 56 65 69 Q 56 74 48 71 Z" fill="#3f7d4e"/>
+    <path d="M39 76 L36 89 M36 89 L30 90 M36 89 L41 90 M50 77 L52 89 M52 89 L47 90 M52 89 L57 90" stroke="#d9922e" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M33 55 L27 38 L41 41 L45 57 Z" fill="#efe9db"/>
+    <path d="M22 30 Q 24 18 30 23 Q 32 15 38 20 Q 44 16 44 25 Q 48 28 42 34 L24 35 Z" fill="#d84f3d"/>
+    <circle cx="31" cy="40" r="12" fill="#efe9db"/>
+    <path d="M20 38 L7 41 L18 45 Z" fill="#e8a13a"/>
+    <path d="M19 43 L9 47 L21 48 Z" fill="#cf8927"/>
+    <path d="M25 48 Q 29 54 24 58 Q 21 54 24 48 Z" fill="#d84f3d"/>
+    <path d="M24 35 L33 37" stroke="#8a7e6e" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="28" cy="39" r="3" fill="#ffd94d"/>
+    <ellipse cx="28" cy="39" rx="1" ry="2.2" fill="#1e1c1a"/>
+    <path d="M11 45 Q 5 48 8 54 M6 44 Q 2 47 4 51" fill="none" stroke="#9ec458" stroke-width="2" stroke-linecap="round" opacity="0.85"/>`),
+  // The armor of a king's guard-captain, still defending a throne room that is now a ruin and sheep pasture. It cannot be told the king is dead. It will hold the door against an army, politely, forever.
+  'the-kingsguard': S(`
+    <path d="M32 42 L20 84 L32 80 L40 86 L62 86 L72 80 L80 84 L68 42 Z" fill="#7d353a"/>
+    <path d="M50 11 Q 67 6 76 17 Q 67 24 57 19 Z" fill="#9e4c4c"/>
+    <path d="M81 12 L81 89" stroke="#6b513b" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M81 11 L90 21 L81 32 L76 23 Z" fill="#9ca4b0"/>
+    <path d="M81 11 L90 21 L81 26 Z" fill="#bec6d1"/>
+    <path d="M68 44 Q 78 48 80 56" fill="none" stroke="#646973" stroke-width="7.2" stroke-linecap="round"/>
+    <path d="M33 41 Q 50 35 67 41 L64 68 Q 50 73 36 68 Z" fill="#696f7a"/>
+    <path d="M39 45 Q 50 42 61 45 L59 64 Q 50 67 41 64 Z" fill="#828996"/>
+    <path d="M50 48 L55 54 L50 60 L45 54 Z" fill="#c99c49"/>
+    <line x1="39" y1="63" x2="61" y2="63" stroke="#c99c49" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="33" cy="44" r="8.5" fill="#5a606b"/>
+    <circle cx="67" cy="44" r="8.5" fill="#5a606b"/>
+    <path d="M27 40 Q 33 36 39 40 M61 40 Q 67 36 73 40" fill="none" stroke="#c99c49" stroke-width="2" stroke-linecap="round"/>
+    <path d="M16 48 L36 48 L35 72 Q 26 82 17 72 Z" fill="#5a606b"/>
+    <path d="M19 51 L33 51 L32 70 Q 26 77 20 70 Z" fill="#737882"/>
+    <path d="M26 55 L30 62 L26 69 L22 62 Z" fill="#c99c49"/>
+    <path d="M42 69 L40 88 M58 69 L60 88" stroke="#5a606b" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="39" cy="89" rx="7" ry="3.5" fill="#484d57"/>
+    <ellipse cx="61" cy="89" rx="7" ry="3.5" fill="#484d57"/>
+    <path d="M37 35 Q 37 14 50 14 Q 63 14 63 35 Q 50 39 37 35 Z" fill="#7d838e"/>
+    <path d="M38 19 L41 12 L46 17 L50 10 L54 17 L59 12 L62 19 Z" fill="#c99c49"/>
+    <rect x="40" y="24" width="20" height="5.5" rx="2" fill="#23252e"/>
+    <circle cx="45.5" cy="26.8" r="2" fill="#a8dcf5"/>
+    <circle cx="54.5" cy="26.8" r="2" fill="#a8dcf5"/>
+    <path d="M31 89 L34 83 L37 89 M63 89 L66 84 L69 89" fill="#5c874a"/>`),
+  // The big one, the one the others stand up straight for, who has taken charge of the whole warren and runs it like a small, filthy kingdom.
+  hobgoblin: S(`
+    <path d="M33 32 L8 22 L28 43 Z" fill="#6b6e3c"/>
+    <path d="M67 32 L92 22 L72 43 Z" fill="#6b6e3c"/>
+    <path d="M31 34 L15 27 L29 40 Z" fill="#8f9459"/>
+    <path d="M69 34 L85 27 L71 40 Z" fill="#8f9459"/>
+    <path d="M77 62 L88 26" stroke="#755238" stroke-width="4.4" stroke-linecap="round"/>
+    <ellipse cx="89" cy="24" rx="7" ry="10" fill="#5d616b" transform="rotate(16 89 24)"/>
+    <path d="M82 22 L78 20 M95 20 L98 18 M94 29 L98 30" stroke="#454852" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M29 52 Q 16 62 21 77" fill="none" stroke="#6b6e3c" stroke-width="8.5" stroke-linecap="round"/>
+    <path d="M71 52 Q 82 58 79 65" fill="none" stroke="#6b6e3c" stroke-width="8.5" stroke-linecap="round"/>
+    <ellipse cx="50" cy="65" rx="23" ry="22" fill="#686b3a"/>
+    <path d="M28 70 L72 70 L68 83 L32 83 Z" fill="#594433"/>
+    <path d="M31 53 L69 75" stroke="#4a3728" stroke-width="5" stroke-linecap="round"/>
+    <rect x="45" y="68" width="10" height="7" rx="1.5" fill="#9c8848"/>
+    <circle cx="30" cy="52" r="7.5" fill="#5d616b"/>
+    <circle cx="50" cy="36" r="17.5" fill="#7a7d46"/>
+    <path d="M37 22 L40 12 L46 18 L51 10 L56 18 L61 13 L63 22 Z" fill="#9c8848"/>
+    <path d="M38 31 L47 35 M62 31 L53 35" stroke="#3f4222" stroke-width="2.8" stroke-linecap="round"/>
+    <circle cx="43" cy="36" r="3.2" fill="#e8d25a"/>
+    <circle cx="57" cy="36" r="3.2" fill="#e8d25a"/>
+    <circle cx="43" cy="36" r="1.5" fill="#1e1c1a"/>
+    <circle cx="57" cy="36" r="1.5" fill="#1e1c1a"/>
+    <path d="M40 44 Q 50 49 60 44 Q 50 53 40 44 Z" fill="#32341b"/>
+    <path d="M42 46 L44 41 L46 46 M54 46 L56 41 L58 46" fill="#efe9db"/>
+    <ellipse cx="40" cy="89" rx="9" ry="3.8" fill="#525430"/>
+    <ellipse cx="60" cy="89" rx="9" ry="3.8" fill="#525430"/>`),
+  // The old folk name for a bat, grown great: a leather-winged night hunter the size of a hawk, who has heard everything ever said in the dark.
+  leatherwing: S(`
+    <path d="M40 46 L12 18 L5 46 L16 54 L9 68 L26 64 L32 76 L43 62 Z" fill="#4b435c"/>
+    <path d="M60 46 L88 18 L95 46 L84 54 L91 68 L74 64 L68 76 L57 62 Z" fill="#4b435c"/>
+    <path d="M38 48 L12 18 M38 51 L16 54 M40 56 L26 64 M62 48 L88 18 M62 51 L84 54 M60 56 L74 64" stroke="#362f45" stroke-width="2" stroke-linecap="round"/>
+    <path d="M12 18 L15 13 M88 18 L85 13" stroke="#7a7091" stroke-width="2.2" stroke-linecap="round"/>
+    <ellipse cx="50" cy="60" rx="15" ry="18" fill="#6b6182"/>
+    <ellipse cx="50" cy="62" rx="9" ry="11" fill="#7f7596"/>
+    <path d="M41 34 L32 10 L47 28 Z" fill="#7a7091"/>
+    <path d="M59 34 L68 10 L53 28 Z" fill="#7a7091"/>
+    <path d="M41 31 L35 16 L46 28 Z" fill="#c48a9e"/>
+    <path d="M59 31 L65 16 L54 28 Z" fill="#c48a9e"/>
+    <circle cx="50" cy="39" r="12" fill="#7a7091"/>
+    <path d="M41 35 L48 38 M59 35 L52 38" stroke="#383145" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="45" cy="39" r="2.6" fill="#f0e2a8"/>
+    <circle cx="55" cy="39" r="2.6" fill="#f0e2a8"/>
+    <circle cx="45" cy="39" r="1.3" fill="#14121c"/>
+    <circle cx="55" cy="39" r="1.3" fill="#14121c"/>
+    <path d="M47 44 L50 40 L53 44 Q 50 46 47 44 Z" fill="#c48a9e"/>
+    <path d="M45 47 L46.5 51 L48 47 M52 47 L53.5 51 L55 47" fill="#f0eadc"/>
+    <path d="M43 76 L41 85 L38 87 M41 85 L44 87 M57 76 L59 85 L56 87 M59 85 L62 87" stroke="#4b435c" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`),
+  // Out of Roman lore: the screech-owl of ill omen who comes to windows at night, and what she feeds on the stories only say in daylight.
+  strix: S(`
+    <path d="M36 46 L10 22 Q 8 44 18 62 L36 68 Z" fill="#7a7578"/>
+    <path d="M64 46 L90 22 Q 92 44 82 62 L64 68 Z" fill="#7a7578"/>
+    <path d="M34 50 L16 32 Q 16 46 24 59 L36 63 Z" fill="#9c9794"/>
+    <path d="M66 50 L84 32 Q 84 46 76 59 L64 63 Z" fill="#9c9794"/>
+    <path d="M35 72 Q 42 86 50 88 Q 58 86 65 72 Z" fill="#b8c4cc" opacity="0.55"/>
+    <ellipse cx="50" cy="58" rx="18" ry="22" fill="#9c9794"/>
+    <ellipse cx="50" cy="64" rx="11" ry="14" fill="#d4cfc7"/>
+    <path d="M43 60 q2 3 4 0 M51 62 q2 3 4 0 M45 68 q2 3 4 0 M52 70 q2 3 4 0" fill="none" stroke="#857f7a" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M36 27 L25 11 L43 22 Z" fill="#7a7578"/>
+    <path d="M64 27 L75 11 L57 22 Z" fill="#7a7578"/>
+    <ellipse cx="50" cy="36" rx="17" ry="15" fill="#b8b2ac"/>
+    <path d="M35 34 Q 36 24 46 28 L50 32 L54 28 Q 64 24 65 34 Q 65 46 50 48 Q 35 46 35 34 Z" fill="#ddd9d2"/>
+    <circle cx="43" cy="35" r="6" fill="#f5e6a3"/>
+    <circle cx="57" cy="35" r="6" fill="#f5e6a3"/>
+    <circle cx="43" cy="35" r="3.4" fill="#1e1b24"/>
+    <circle cx="57" cy="35" r="3.4" fill="#1e1b24"/>
+    <circle cx="44.2" cy="33.8" r="1.1" fill="#ffffff"/>
+    <circle cx="58.2" cy="33.8" r="1.1" fill="#ffffff"/>
+    <path d="M37 29 L48 33 M63 29 L52 33" stroke="#6e6a6e" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M47 40 L53 40 L50 47 Z" fill="#c78d36"/>
+    <path d="M42 78 L39 87 M45 78 L45 87 M55 78 L55 87 M58 78 L61 87" stroke="#c78d36" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M24 82 Q 36 86 48 84 M56 85 Q 68 87 77 81" fill="none" stroke="#c8dce3" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/>
+    <path d="M16 17 Q 14 11 19 8 Q 22 12 19 18 Z" fill="#b8e3db" opacity="0.7"/>
+    <path d="M84 18 Q 82 12 87 9 Q 90 13 87 19 Z" fill="#b8e3db" opacity="0.7"/>`),
+  // Fat on bad years, whose fleas carry the sickness from town to town.
+  'plague-rat': S(`
+    <path d="M72 74 Q 95 72 93 52 Q 92 40 80 44 Q 87 53 77 58" fill="none" stroke="#b88280" stroke-width="5" stroke-linecap="round"/>
+    <path d="M35 47 L42 39 L47 46 L55 39 L60 48 L68 44 L70 54 Z" fill="#595650"/>
+    <ellipse cx="51" cy="67" rx="28" ry="19" fill="#6b6963"/>
+    <ellipse cx="57" cy="62" rx="7" ry="4.5" fill="#7d8c54" opacity="0.75"/>
+    <ellipse cx="44" cy="69" rx="5.5" ry="3.8" fill="#8ea65b" opacity="0.7"/>
+    <circle cx="64" cy="70" r="3" fill="#7d8c54" opacity="0.75"/>
+    <circle cx="26" cy="59" r="12.5" fill="#7a7770"/>
+    <path d="M18 48 Q 16 40 24 43 L22 46 L25 49 Z" fill="#7a7770"/>
+    <path d="M29 47 Q 31 39 37 43 L34 46 L36 49 Z" fill="#6b6963"/>
+    <circle cx="22" cy="46" r="2.2" fill="#b88280"/>
+    <circle cx="32" cy="46" r="2.2" fill="#b88280"/>
+    <path d="M17 55 L26 57" stroke="#45433e" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="22" cy="58" r="2.7" fill="#d9e072"/>
+    <circle cx="21.5" cy="58" r="1.3" fill="#1e1c1a"/>
+    <ellipse cx="14" cy="64" rx="4" ry="2.8" fill="#b88280"/>
+    <path d="M16 67 L17 72 L19.5 67 M20 67 L21 71 L22.5 67" fill="#ebe4c8"/>
+    <path d="M12 66 L2 62 M12 69 L3 71 M14 71 L5 77" stroke="#bfb8aa" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M36 82 L33 90 M46 84 L46 90 M60 84 L61 90 M69 81 L72 90" stroke="#595650" stroke-width="4.4" stroke-linecap="round"/>
+    <circle cx="48" cy="34" r="1.6" fill="#3b3532"/><circle cx="62" cy="36" r="1.5" fill="#3b3532"/><circle cx="36" cy="38" r="1.4" fill="#3b3532"/>
+    <circle cx="54" cy="31" r="2.8" fill="#95a662" opacity="0.55"/><circle cx="69" cy="38" r="2.4" fill="#95a662" opacity="0.5"/>`),
+  // A knot of rats whose tails grew together into one crowned, many-bodied thing that thinks with twenty brains and is an omen of the worst year of your life. A real folklore phenomenon — museums keep them.
+  'the-rat-king': S(`
+    <path d="M46 42 Q 20 26 14 40 Q 10 50 24 52 M54 42 Q 80 26 86 40 Q 90 50 76 52" fill="none" stroke="#c9918c" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M44 50 Q 18 68 18 79 Q 21 86 32 82 M56 50 Q 82 68 82 79 Q 79 86 68 82" fill="none" stroke="#b88280" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="50" cy="56" r="19" fill="#9e6d6c"/>
+    <path d="M34 46 Q 50 32 66 46 Q 74 62 50 72 Q 26 62 34 46 Z" fill="none" stroke="#c9918c" stroke-width="4.6" stroke-linecap="round"/>
+    <path d="M38 64 Q 50 42 64 62 M36 52 Q 52 66 64 48" fill="none" stroke="#b88280" stroke-width="4" stroke-linecap="round"/>
+    <ellipse cx="50" cy="60" rx="23" ry="18" fill="#595650"/>
+    <ellipse cx="26" cy="57" rx="14.5" ry="11.5" fill="#6b6963"/>
+    <ellipse cx="74" cy="57" rx="14.5" ry="11.5" fill="#6b6963"/>
+    <circle cx="19" cy="46" r="4" fill="#6b6963"/><circle cx="19" cy="46" r="2" fill="#b88280"/>
+    <circle cx="81" cy="46" r="4" fill="#6b6963"/><circle cx="81" cy="46" r="2" fill="#b88280"/>
+    <ellipse cx="12" cy="59" rx="3.4" ry="2.4" fill="#b88280"/>
+    <ellipse cx="88" cy="59" rx="3.4" ry="2.4" fill="#b88280"/>
+    <circle cx="20" cy="55" r="2.3" fill="#d9e072"/><circle cx="19.5" cy="55" r="1.1" fill="#1e1c1a"/>
+    <circle cx="80" cy="55" r="2.3" fill="#d9e072"/><circle cx="80.5" cy="55" r="1.1" fill="#1e1c1a"/>
+    <circle cx="35" cy="74" r="11" fill="#7a7770"/>
+    <circle cx="65" cy="74" r="11" fill="#7a7770"/>
+    <circle cx="27" cy="64" r="3.6" fill="#7a7770"/><circle cx="73" cy="64" r="3.6" fill="#7a7770"/>
+    <circle cx="31" cy="73" r="2.3" fill="#d9e072"/><circle cx="31" cy="73" r="1.1" fill="#1e1c1a"/>
+    <circle cx="69" cy="73" r="2.3" fill="#d9e072"/><circle cx="69" cy="73" r="1.1" fill="#1e1c1a"/>
+    <ellipse cx="30" cy="80" rx="3" ry="2.2" fill="#b88280"/>
+    <ellipse cx="70" cy="80" rx="3" ry="2.2" fill="#b88280"/>
+    <path d="M40 60 Q 50 53 60 60 Q 50 67 40 60 Z" fill="#c9918c"/>
+    <path d="M44 57 Q 50 64 56 57 M45 63 Q 50 56 55 63" fill="none" stroke="#9e6d6c" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="50" cy="40" r="12.5" fill="#827f78"/>
+    <circle cx="40" cy="29" r="4.5" fill="#7a7770"/><circle cx="40" cy="29" r="2.2" fill="#b88280"/>
+    <circle cx="60" cy="29" r="4.5" fill="#7a7770"/><circle cx="60" cy="29" r="2.2" fill="#b88280"/>
+    <path d="M40 25 L42 13 L47 19 L50 11 L53 19 L58 13 L60 25 Z" fill="#d4a644"/>
+    <circle cx="50" cy="20" r="2" fill="#8ea65b"/>
+    <circle cx="45" cy="39" r="2.5" fill="#d9e072"/><circle cx="45" cy="39" r="1.2" fill="#1e1c1a"/>
+    <circle cx="55" cy="39" r="2.5" fill="#d9e072"/><circle cx="55" cy="39" r="1.2" fill="#1e1c1a"/>
+    <ellipse cx="50" cy="45" rx="3.2" ry="2.2" fill="#b88280"/>
+    <path d="M47 48 L48.5 52 L50 48 L51.5 52 L53 48" fill="#ebe4c8"/>
+    <path d="M36 84 L34 90 M46 84 L46 90 M54 84 L54 90 M64 84 L66 90" stroke="#595650" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="26" cy="26" r="2.4" fill="#95a662" opacity="0.55"/><circle cx="74" cy="26" r="2.4" fill="#95a662" opacity="0.55"/>`),
+  // Glossy black and patient, who eats one husband and is content to wait in the woodpile for the rest of her life to come to her.
+  'the-widow': S(`
+    <line x1="50" y1="4" x2="50" y2="30" stroke="#c8c2b4" stroke-width="1.5"/>
+    <path d="M12 14 Q 30 22 50 18 Q 70 22 88 14" fill="none" stroke="#c8c2b4" stroke-width="1.2" opacity="0.7"/>
+    <path d="M36 52 L17 31 L8 46 M35 58 L12 49 L7 66 M36 64 L16 67 L13 83 M40 69 L24 79 L23 90" fill="none" stroke="#221d29" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M64 52 L83 31 L92 46 M65 58 L88 49 L93 66 M64 64 L84 67 L87 83 M60 69 L76 79 L77 90" fill="none" stroke="#221d29" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="50" cy="45" rx="19" ry="18" fill="#1d1a24"/>
+    <path d="M37 36 Q 41 30 48 30" fill="none" stroke="#4d465c" stroke-width="2.6" stroke-linecap="round" opacity="0.75"/>
+    <path d="M44 37 L56 37 L51.5 45 L56 53 L44 53 L48.5 45 Z" fill="#c93847"/>
+    <circle cx="50" cy="67" r="12" fill="#262130"/>
+    <circle cx="45.5" cy="68" r="2.6" fill="#d94c57"/>
+    <circle cx="54.5" cy="68" r="2.6" fill="#d94c57"/>
+    <circle cx="45.5" cy="68" r="1.2" fill="#14101a"/>
+    <circle cx="54.5" cy="68" r="1.2" fill="#14101a"/>
+    <circle cx="41" cy="64" r="1.5" fill="#f0e8f5"/>
+    <circle cx="59" cy="64" r="1.5" fill="#f0e8f5"/>
+    <circle cx="43.5" cy="62" r="1.1" fill="#d4b8e8"/>
+    <circle cx="56.5" cy="62" r="1.1" fill="#d4b8e8"/>
+    <path d="M46 77 L44.5 83 M54 77 L55.5 83" stroke="#9a6fb8" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="44.5" cy="84" r="1.4" fill="#c93847"/><circle cx="55.5" cy="84" r="1.4" fill="#c93847"/>`),
+  // Of American tall tales: he bites his own tail, stiffens into a wheel, and rolls downhill after his prey faster than a horse can run — and the sting is in the tail, so the wheel is a weapon coming at you hub-first.
+  'hoop-snake': S(`
+    <path d="M77 24 Q 90 34 92 50 M83 68 Q 92 60 93 48 M70 84 Q 84 82 91 72" fill="none" stroke="#9ec488" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/>
+    <circle cx="48" cy="52" r="30" fill="none" stroke="#3e7a34" stroke-width="14"/>
+    <circle cx="48" cy="52" r="30" fill="none" stroke="#5ca34c" stroke-width="9.5"/>
+    <circle cx="48" cy="52" r="26" fill="none" stroke="#b5d99c" stroke-width="2.4" stroke-dasharray="14 10"/>
+    <path d="M48 16 L48 25 M78 36 L70 40 M78 68 L70 64 M48 88 L48 79 M18 68 L26 64" stroke="#2a5724" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M35 23 L21 24 L11 19 L17 30 L28 29 Z" fill="#4f3554"/>
+    <path d="M18 24 L10 19 L15 28 Z" fill="#8f4b7a"/>
+    <circle cx="10" cy="19" r="2.2" fill="#a8d468"/>
+    <ellipse cx="26" cy="35" rx="12.5" ry="9.5" fill="#5ca34c" transform="rotate(-48 26 35)"/>
+    <path d="M21 26 L29 24 L31 32 L21 31 Z" fill="#3e7a34"/>
+    <path d="M22 30 L24 27 L26 30" fill="#f2ead8"/>
+    <path d="M21 33 L29 31" stroke="#2a5724" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="25.5" cy="34.5" r="2.7" fill="#f0e8c2"/>
+    <ellipse cx="25.5" cy="34.5" rx="1" ry="2.1" fill="#1e2418"/>
+    <path d="M22 86 L46 89 M58 89 L76 87" stroke="#7d9e6b" stroke-width="2" stroke-linecap="round" opacity="0.65"/>`),
+  // The wild hog of the southern woods, shoulders high as a fence rail, hide like boiled leather, who fears nothing that walks because nothing that walks has ever given him a reason to.
+  razorback: S(`
+    <path d="M77 56 Q 89 51 90 61 Q 88 67 82 65" fill="none" stroke="#664a3b" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M89 61 L94 64 L88 66 Z" fill="#4f392e"/>
+    <path d="M26 39 L33 27 L41 37 L49 26 L56 38 L64 31 L69 42 L77 39 L78 52 L28 50 Z" fill="#4f392e"/>
+    <path d="M25 56 Q 30 34 55 37 Q 79 40 82 62 Q 80 78 60 79 L32 76 Z" fill="#8f6552"/>
+    <ellipse cx="44" cy="56" rx="18" ry="16" fill="#9c705b"/>
+    <path d="M35 73 L32 88 M45 74 L45 88 M63 75 L64 88 M72 73 L76 88" stroke="#6e4d3d" stroke-width="5.6" stroke-linecap="round"/>
+    <ellipse cx="32" cy="89" rx="3.8" ry="2.4" fill="#382922"/>
+    <ellipse cx="45" cy="89" rx="3.8" ry="2.4" fill="#382922"/>
+    <ellipse cx="64" cy="89" rx="3.8" ry="2.4" fill="#382922"/>
+    <ellipse cx="76" cy="89" rx="3.8" ry="2.4" fill="#382922"/>
+    <path d="M26 42 L20 31 L32 37 Z M33 41 L37 31 L40 42 Z" fill="#755040"/>
+    <ellipse cx="26" cy="55" rx="14.5" ry="13.5" fill="#a37660"/>
+    <ellipse cx="14" cy="60" rx="7" ry="6" fill="#c99a86"/>
+    <circle cx="11.5" cy="59" r="1.5" fill="#6e4436"/><circle cx="16.5" cy="59" r="1.5" fill="#6e4436"/>
+    <path d="M19 63 Q 11 58 10 47 Q 15 51 22 59 Z" fill="#f2ead8"/>
+    <path d="M25 65 Q 19 62 18 52 Q 23 55 28 61 Z" fill="#e5dcc8"/>
+    <path d="M21 47 L31 50" stroke="#4f392e" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="26" cy="51" r="2.5" fill="#26221e"/>
+    <circle cx="25.3" cy="50.3" r="0.8" fill="#f2ead8"/>`),
+  // The goat the old villages loaded with all their sins, in ceremony, and drove into the desert to carry them away. He carries them still — everybody's, a whole countryside of them, heavier every year — and some nights he comes back to the edge of the lights and stands there, looking in, with all of it on his back.
+  scapegoat: S(`
+    <path d="M35 45 Q 42 18 60 22 Q 78 26 78 46 Q 82 58 68 62 L38 58 Z" fill="#3c3845" opacity="0.92"/>
+    <circle cx="52" cy="30" r="12" fill="#4f485c" opacity="0.85"/>
+    <circle cx="67" cy="36" r="10.5" fill="#3c3845" opacity="0.9"/>
+    <path d="M46 21 Q 44 12 51 9 Q 55 15 51 22 Z M66 25 Q 69 15 76 16 Q 76 23 70 28 Z" fill="#6d6480" opacity="0.7"/>
+    <circle cx="54" cy="31" r="2" fill="#b8d4d9" opacity="0.75"/><circle cx="66" cy="37" r="1.8" fill="#b8d4d9" opacity="0.7"/>
+    <path d="M74 58 Q 84 54 84 62 Q 79 65 74 63" fill="#d4cbb8"/>
+    <ellipse cx="55" cy="64" rx="22" ry="15" fill="#d4cbb8"/>
+    <path d="M40 52 L72 52 M42 58 L71 58" stroke="#8c3636" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M41 75 L39 89 M49 77 L49 89 M63 77 L64 89 M71 75 L73 89" stroke="#b3aa98" stroke-width="4.2" stroke-linecap="round"/>
+    <ellipse cx="39" cy="89" rx="3" ry="2" fill="#5c5347"/>
+    <ellipse cx="49" cy="89" rx="3" ry="2" fill="#5c5347"/>
+    <ellipse cx="64" cy="89" rx="3" ry="2" fill="#5c5347"/>
+    <ellipse cx="73" cy="89" rx="3" ry="2" fill="#5c5347"/>
+    <path d="M35 58 L26 39 L38 40 L44 58 Z" fill="#e2d9c6"/>
+    <path d="M29 52 Q 40 54 44 64 Q 40 68 35 64" fill="none" stroke="#a84242" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M24 33 Q 13 22 15 11 Q 20 15 24 22 Q 27 27 29 32 Z" fill="#a69578"/>
+    <path d="M32 32 Q 33 17 44 12 Q 42 20 38 26 L36 33 Z" fill="#968568"/>
+    <ellipse cx="16" cy="40" rx="6.5" ry="3.2" fill="#c7bda8" transform="rotate(-28 16 40)"/>
+    <ellipse cx="39" cy="39" rx="6.5" ry="3.2" fill="#c7bda8" transform="rotate(24 39 39)"/>
+    <ellipse cx="27" cy="42" rx="11.5" ry="12" fill="#efe7d5"/>
+    <path d="M23 51 Q 27 62 32 51 L29 64 L25 62 Z" fill="#c7bda8"/>
+    <circle cx="22.5" cy="41" r="2.8" fill="#d9f0f2"/>
+    <circle cx="32" cy="41" r="2.8" fill="#d9f0f2"/>
+    <rect x="20.7" y="40.2" width="3.6" height="1.6" rx="0.6" fill="#1c2124"/>
+    <rect x="30.2" y="40.2" width="3.6" height="1.6" rx="0.6" fill="#1c2124"/>`),
+  // A crown of blue flames dancing over black marsh water, laying a road of reflections that isn't there. Follow it and you walk all night and arrive at the same ditch, older. That is the whole trick, and it never fails.
+  'will-o-the-wisp': S(`
+    <ellipse cx="50" cy="83" rx="39" ry="9" fill="#1c272e"/>
+    <ellipse cx="50" cy="83" rx="31" ry="6" fill="#263842"/>
+    <path d="M26 83 L42 83 M58 83 L74 83 M36 86 L64 86 M42 80 L58 80" stroke="#7ccfe0" stroke-width="2.2" stroke-linecap="round" opacity="0.7"/>
+    <path d="M44 83 L56 83" stroke="#e6fcfc" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+    <path d="M24 38 Q 31 50 32 61 Q 32 69 24 70 Q 16 69 16 61 Q 17 50 24 38 Z" fill="#52b8d6" opacity="0.75"/>
+    <path d="M24 46 Q 28 54 28 62 Q 28 67 24 68 Q 20 67 20 62 Q 20 54 24 46 Z" fill="#c7f5fa"/>
+    <path d="M76 38 Q 83 50 84 61 Q 84 69 76 70 Q 68 69 68 61 Q 69 50 76 38 Z" fill="#52b8d6" opacity="0.75"/>
+    <path d="M76 46 Q 80 54 80 62 Q 80 67 76 68 Q 72 67 72 62 Q 72 54 76 46 Z" fill="#c7f5fa"/>
+    <path d="M36 22 Q 44 37 45 50 Q 45 59 36 60 Q 27 59 27 50 Q 28 37 36 22 Z" fill="#6ccce6" opacity="0.8"/>
+    <path d="M36 31 Q 41 42 41 51 Q 41 56 36 57 Q 31 56 31 51 Q 31 42 36 31 Z" fill="#d9f9fc"/>
+    <path d="M64 22 Q 72 37 73 50 Q 73 59 64 60 Q 55 59 55 50 Q 56 37 64 22 Z" fill="#6ccce6" opacity="0.8"/>
+    <path d="M64 31 Q 69 42 69 51 Q 69 56 64 57 Q 59 56 59 51 Q 59 42 64 31 Z" fill="#d9f9fc"/>
+    <path d="M50 10 Q 64 30 67 50 Q 68 68 50 72 Q 32 68 33 50 Q 36 30 50 10 Z" fill="#52b8d6" opacity="0.45"/>
+    <path d="M50 16 Q 60 33 62 49 Q 63 65 50 68 Q 37 65 38 49 Q 40 33 50 16 Z" fill="#9be8f2"/>
+    <path d="M50 28 Q 56 41 57 52 Q 57 62 50 64 Q 43 62 43 52 Q 44 41 50 28 Z" fill="#e6fcfc"/>
+    <circle cx="44.5" cy="51" r="2.9" fill="#20333b"/>
+    <circle cx="55.5" cy="51" r="2.9" fill="#20333b"/>
+    <circle cx="45.3" cy="50" r="1" fill="#ffffff"/>
+    <circle cx="56.3" cy="50" r="1" fill="#ffffff"/>
+    <path d="M29 33 L32 28 L35 32 M65 32 L68 27 L71 33 M46 15 L50 9 L53 15" fill="none" stroke="#ffe680" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="20" cy="31" r="2" fill="#ffe680" opacity="0.9"/><circle cx="80" cy="31" r="2" fill="#ffe680" opacity="0.9"/>`),
+  // A hulking troll caught by dawn light at the frame's edge, already half stone, one arm still raised to argue. Sunlight settles every argument he starts. He starts one every night anyway.
+  troll: S(`
+    <path d="M62 4 L96 4 L96 62 L44 90 Z" fill="#f5d98a" opacity="0.32"/>
+    <path d="M76 4 L96 4 L96 40 L58 66 Z" fill="#fce9b0" opacity="0.38"/>
+    <path d="M31 46 Q 16 37 15 20" fill="none" stroke="#7d7d74" stroke-width="11" stroke-linecap="round"/>
+    <circle cx="15" cy="18" r="6" fill="#7d7d74"/>
+    <path d="M11 14 L9 9 M15 13 L15 8 M19 14 L22 10" stroke="#6b6b63" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M71 48 Q 84 59 80 78" fill="none" stroke="#a6a69e" stroke-width="11" stroke-linecap="round"/>
+    <circle cx="80" cy="79" r="6" fill="#9c9c94"/>
+    <ellipse cx="50" cy="62" rx="27" ry="24" fill="#85857c"/>
+    <path d="M55 39 Q 76 42 77 62 Q 76 84 50 86 L46 86 Z" fill="#adad9e"/>
+    <path d="M54 46 L63 51 L58 58 L70 62 M58 70 L68 75" fill="none" stroke="#66665e" stroke-width="1.8" stroke-linecap="round"/>
+    <ellipse cx="36" cy="52" rx="7" ry="4" fill="#5e7a48" transform="rotate(-18 36 52)"/>
+    <circle cx="30" cy="64" r="4" fill="#75756c"/>
+    <circle cx="50" cy="34" r="18" fill="#8d8d84"/>
+    <path d="M57 18 A 18 18 0 0 1 51 52 L53 38 Z" fill="#b3b3a8"/>
+    <path d="M55 23 L62 28 L57 35" fill="none" stroke="#66665e" stroke-width="1.6" stroke-linecap="round"/>
+    <ellipse cx="50" cy="38" rx="8.5" ry="6" fill="#a8a89e"/>
+    <circle cx="46.5" cy="37" r="1.6" fill="#55554e"/><circle cx="53.5" cy="37" r="1.6" fill="#55554e"/>
+    <path d="M36 27 L46 31" stroke="#4d4d46" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="42" cy="31" r="2.8" fill="#26261f"/>
+    <circle cx="58" cy="31" r="2.8" fill="#73736b"/>
+    <path d="M40 46 Q 50 53 59 47 Q 50 44 40 46 Z" fill="#3a3a34"/>
+    <path d="M42 48 L44 44 L46 49 M54 48 L56 44 L58 48" fill="#e8e4d5"/>
+    <ellipse cx="39" cy="88" rx="10" ry="4.2" fill="#707067"/>
+    <ellipse cx="62" cy="88" rx="10" ry="4.2" fill="#9c9c94"/>`),
+  // A one-headed marsh serpent sliding between reeds, only the eyes and the crown of its head above black water. One head is a fair fight. The fen is patient about arithmetic, and so is she.
+  'fen-serpent': S(`
+    <path d="M16 74 L12 24 M23 76 L24 30 M78 76 L80 26 M86 74 L90 34" stroke="#425e3b" stroke-width="2.6" stroke-linecap="round"/>
+    <ellipse cx="12.5" cy="32" rx="2.8" ry="7" fill="#5e4532" transform="rotate(-6 12.5 32)"/>
+    <ellipse cx="80" cy="34" rx="2.8" ry="7" fill="#5e4532" transform="rotate(4 80 34)"/>
+    <path d="M19 72 Q 15 54 9 48 M83 72 Q 87 56 93 48" fill="none" stroke="#537349" stroke-width="2.4" stroke-linecap="round"/>
+    <ellipse cx="50" cy="78" rx="42" ry="12" fill="#1f2c30"/>
+    <path d="M74 74 Q 68 54 57 58 Q 48 61 48 76" fill="none" stroke="#274a42" stroke-width="11" stroke-linecap="round"/>
+    <path d="M74 74 Q 68 54 57 58 Q 48 61 48 76" fill="none" stroke="#3e7568" stroke-width="7.5" stroke-linecap="round"/>
+    <circle cx="62" cy="59" r="2.2" fill="#8ca859"/><circle cx="70" cy="65" r="2" fill="#8ca859"/>
+    <path d="M38 76 Q 34 55 37 44" fill="none" stroke="#2f5c52" stroke-width="10" stroke-linecap="round"/>
+    <path d="M34 36 L38 27 L41 36 L45 29 L47 38 Z" fill="#274a42"/>
+    <ellipse cx="35" cy="43" rx="13" ry="8.5" fill="#3e7568" transform="rotate(-8 35 43)"/>
+    <path d="M22 45 L33 48 L43 45" fill="none" stroke="#274a42" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M22 46 L13 49 M17 48 L14 52 M17 48 L13 46" stroke="#a85c7a" stroke-width="1.7" stroke-linecap="round"/>
+    <circle cx="32" cy="40" r="2.8" fill="#d8e878"/>
+    <ellipse cx="32" cy="40" rx="1" ry="2.2" fill="#18241d"/>
+    <path d="M12 77 Q 28 73 44 77 Q 62 81 88 76 L86 85 Q 50 91 14 85 Z" fill="#1f2c30"/>
+    <path d="M15 79 Q 30 75 46 79 Q 62 83 84 78 M24 84 Q 44 81 66 84" fill="none" stroke="#537570" stroke-width="2" stroke-linecap="round" opacity="0.8"/>`),
+  // A many-headed serpent of the burning marsh, two heads watching a cauterized stump, the rest doing sums. Cut off one head and two grow back — unless somebody on your side owns a torch and a grudge. Bring both.
+  hydra: S(`
+    <ellipse cx="50" cy="83" rx="40" ry="9" fill="#1f2c30"/>
+    <path d="M72 78 Q 92 78 90 58 Q 89 48 80 54 Q 84 65 70 69" fill="none" stroke="#274a42" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="50" cy="74" rx="26" ry="13" fill="#2f5c52"/>
+    <ellipse cx="48" cy="78" rx="18" ry="6.5" fill="#8ca859" opacity="0.7"/>
+    <path d="M36 66 Q 19 56 15 36" fill="none" stroke="#2f5c52" stroke-width="7.4" stroke-linecap="round"/>
+    <path d="M43 62 Q 37 32 42 16" fill="none" stroke="#274a42" stroke-width="7.4" stroke-linecap="round"/>
+    <path d="M59 62 Q 67 34 65 18" fill="none" stroke="#274a42" stroke-width="7.4" stroke-linecap="round"/>
+    <path d="M64 66 Q 81 56 85 38" fill="none" stroke="#2f5c52" stroke-width="7.4" stroke-linecap="round"/>
+    <path d="M41 64 Q 29 50 34 38" fill="none" stroke="#36695d" stroke-width="7.4" stroke-linecap="round"/>
+    <path d="M59 64 Q 71 50 66 38" fill="none" stroke="#36695d" stroke-width="7.4" stroke-linecap="round"/>
+    <path d="M50 67 L50 51" stroke="#2b3d37" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="50" cy="50" rx="5.5" ry="3" fill="#2b2422"/>
+    <ellipse cx="50" cy="50" rx="3.8" ry="1.8" fill="#ff7a2e"/>
+    <ellipse cx="50" cy="50" rx="2" ry="0.9" fill="#ffd966"/>
+    <circle cx="50" cy="43" r="2.2" fill="#9c9a94" opacity="0.65"/>
+    <circle cx="52" cy="38" r="2.8" fill="#b5b2aa" opacity="0.5"/>
+    <path d="M12 30 L15 22 L19 30 Z" fill="#274a42"/>
+    <ellipse cx="14" cy="35" rx="8.8" ry="5.8" fill="#3e7568" transform="rotate(-14 14 35)"/>
+    <circle cx="11.5" cy="33.5" r="2" fill="#d8e878"/><circle cx="11.2" cy="33.5" r="0.9" fill="#18241d"/>
+    <path d="M5 37 L2 40" stroke="#a85c7a" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M38 11 L42 4 L46 11 Z" fill="#274a42"/>
+    <ellipse cx="42" cy="16" rx="9" ry="6" fill="#448072" transform="rotate(-8 42 16)"/>
+    <circle cx="39" cy="15" r="2" fill="#d8e878"/><circle cx="39" cy="15" r="0.9" fill="#18241d"/>
+    <path d="M61 13 L65 6 L69 13 Z" fill="#274a42"/>
+    <ellipse cx="65" cy="18" rx="9" ry="6" fill="#448072" transform="rotate(8 65 18)"/>
+    <circle cx="68" cy="17" r="2" fill="#d8e878"/><circle cx="68" cy="17" r="0.9" fill="#18241d"/>
+    <path d="M30 33 L33 26 L37 33 Z" fill="#274a42"/>
+    <ellipse cx="36" cy="38" rx="8.8" ry="5.8" fill="#3e7568" transform="rotate(28 36 38)"/>
+    <circle cx="39.5" cy="39" r="2" fill="#d8e878"/><circle cx="40" cy="39.5" r="0.9" fill="#18241d"/>
+    <path d="M63 33 L67 26 L70 33 Z" fill="#274a42"/>
+    <ellipse cx="64" cy="38" rx="8.8" ry="5.8" fill="#3e7568" transform="rotate(-28 64 38)"/>
+    <circle cx="60.5" cy="39" r="2" fill="#d8e878"/><circle cx="60" cy="39.5" r="0.9" fill="#18241d"/>
+    <path d="M82 32 L86 24 L89 32 Z" fill="#274a42"/>
+    <ellipse cx="86" cy="37" rx="8.8" ry="5.8" fill="#3e7568" transform="rotate(14 86 37)"/>
+    <circle cx="88.5" cy="35.5" r="2" fill="#d8e878"/><circle cx="88.8" cy="35.5" r="0.9" fill="#18241d"/>
+    <path d="M95 39 L98 42" stroke="#a85c7a" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M16 84 Q 34 79 50 84 Q 68 88 84 83" fill="none" stroke="#537570" stroke-width="2.2" stroke-linecap="round"/>`),
+  // A skinless horse-and-rider fused into one shape, raw muscle, breathing pestilence over the shore fields. It has no skin and no mercy. Fresh water stops it; nothing else is even an argument.
+  nuckelavee: S(`
+    <path d="M72 56 Q 89 56 88 74 Q 82 78 76 72" fill="none" stroke="#5c2228" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M4 47 Q 12 42 20 48 Q 14 55 5 52 Z" fill="#8fa868" opacity="0.65"/>
+    <path d="M10 43 Q 18 39 23 44" fill="none" stroke="#adc482" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+    <path d="M35 72 L30 88 M45 73 L44 88 M62 73 L63 88 M72 71 L76 88" stroke="#69282e" stroke-width="4.6" stroke-linecap="round"/>
+    <ellipse cx="30" cy="88" rx="3.4" ry="2.2" fill="#33252e"/>
+    <ellipse cx="44" cy="88" rx="3.4" ry="2.2" fill="#33252e"/>
+    <ellipse cx="63" cy="88" rx="3.4" ry="2.2" fill="#33252e"/>
+    <ellipse cx="76" cy="88" rx="3.4" ry="2.2" fill="#33252e"/>
+    <ellipse cx="54" cy="64" rx="23" ry="13.5" fill="#7a3136"/>
+    <path d="M40 59 L40 69 M47 58 L47 70 M54 58 L54 70 M61 59 L61 69" stroke="#d6c4b8" stroke-width="2" stroke-linecap="round" opacity="0.75"/>
+    <path d="M34 61 L24 38 Q 33 36 39 47 L42 60 Z" fill="#8a383d"/>
+    <path d="M24 33 L27 25 L31 33 Z M19 34 L21 26 L25 34 Z" fill="#69282e"/>
+    <ellipse cx="22" cy="40" rx="11" ry="7.5" fill="#944044" transform="rotate(-18 22 40)"/>
+    <path d="M10 45 L20 40 L23 47 L12 49 Z" fill="#7a3136"/>
+    <path d="M12 47 L19 46" stroke="#d6c4b8" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="21" cy="38" r="3.4" fill="#e8d66b"/>
+    <circle cx="20.5" cy="38" r="1.4" fill="#24181a"/>
+    <path d="M46 54 Q 44 33 54 27 Q 65 27 65 44 L64 56 Z" fill="#8a383d"/>
+    <path d="M49 36 L61 36 M48 42 L62 42 M49 48 L61 48" stroke="#d6c4b8" stroke-width="1.8" stroke-linecap="round" opacity="0.8"/>
+    <path d="M47 34 Q 36 52 38 78" fill="none" stroke="#69282e" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M64 35 Q 76 52 71 78" fill="none" stroke="#5c2228" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M38 78 L35 83 M38 78 L41 83 M71 78 L68 83 M71 78 L74 83" stroke="#33252e" stroke-width="1.8" stroke-linecap="round"/>
+    <ellipse cx="49" cy="20" rx="10.5" ry="11.5" fill="#944044" transform="rotate(-16 49 20)"/>
+    <path d="M43 13 Q 50 9 57 14" fill="none" stroke="#d6c4b8" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/>
+    <circle cx="44.5" cy="20" r="2.7" fill="#24181a"/>
+    <circle cx="53" cy="20" r="2.7" fill="#24181a"/>
+    <circle cx="44.5" cy="20" r="1.3" fill="#d9e38a"/>
+    <circle cx="53" cy="20" r="1.3" fill="#d9e38a"/>
+    <path d="M45 27 L53 27" stroke="#d6c4b8" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M16 88 Q 34 84 52 88 Q 68 91 84 87" fill="none" stroke="#5a808c" stroke-width="2.6" stroke-linecap="round" opacity="0.8"/>`),
 };
 
 function getSprite(speciesId) {
