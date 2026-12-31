@@ -15,6 +15,17 @@
        carried over unchanged. */
     button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
     body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+    /* Host-only layout fix (mirrors the Space shell's publish fix):
+       the title screen stacks in a column, and the status line,
+       storage warning, save tools, save-text panel and footer are
+       held to the card's 36rem width so nothing spills sideways
+       at phone width. */
+    .title-screen { flex-direction: column; align-items: center; }
+    .title-screen > .title-status,
+    .title-screen > .storage-warning,
+    .title-screen > .title-save-tools,
+    .title-screen > .save-text-panel,
+    .title-screen > .title-footer { width: 100%; max-width: 36rem; box-sizing: border-box; }
   </style>
 </head>
 <body>
