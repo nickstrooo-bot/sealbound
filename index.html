@@ -24,71 +24,119 @@
     <a href="#player-meta" class="skip-link">Skip to Profile</a>
   </nav>
 
-  <!-- Title Screen -->
+  <!-- Main Screen (Title Menu): game title at the top and exactly three
+       buttons — New Game, Continue, Settings. Nothing else pops up here.
+       The hosted shell's save-file tools stay below the card: this browser
+       view can be session-only, and the save file is the durable copy. -->
   <section id="title-screen" class="title-screen" aria-labelledby="title-heading">
-    <div class="title-card">
-      <p class="title-eyebrow">A Medieval Monster-Tamer Chronicle</p>
+    <div class="title-card title-card-main">
       <h1 id="title-heading" class="title-logo">SEALBOUND</h1>
-      <p class="title-tagline">
-        The Bound One stirs beneath the hills near Hollowbrook. Claim your first Seal at the Royal Bestiarist's Lodge, walk The Miller's Road to Stonebridge, and win Warden Ossian Grey's crest and binding page.
-      </p>
-
-      <div class="title-form">
-        <label for="player-name-input" class="field-label">Tamer Name</label>
-        <input
-          id="player-name-input"
-          class="text-input"
-          type="text"
-          maxlength="24"
-          value="Alden"
-          autocomplete="off"
-        >
+      <div id="title-actions" class="title-actions" role="group" aria-label="Main menu">
+        <button id="btn-new-game" type="button" class="action-btn action-btn-primary">New Game</button>
+        <button id="btn-continue-game" type="button" class="action-btn" disabled>Continue</button>
+        <button id="btn-settings" type="button" class="action-btn">Settings</button>
       </div>
+    </div>
 
-      <div class="title-actions" role="group" aria-label="Title choices">
-        <button id="btn-new-game" type="button" class="action-btn action-btn-primary">
-          <span class="key-badge" aria-hidden="true">1</span>
-          <span class="btn-body">
-            <span class="btn-label">Begin New Game</span>
-            <span class="btn-desc">Start a fresh journey in Hollowbrook.</span>
-          </span>
-        </button>
-        <button id="btn-continue-game" type="button" class="action-btn">
-          <span class="key-badge" aria-hidden="true">2</span>
-          <span class="btn-body">
-            <span class="btn-label">Continue Saved Journey</span>
-            <span id="btn-continue-desc" class="btn-desc">Resume your chronicle from browser storage.</span>
-          </span>
-        </button>
+    <p id="title-status" class="title-status" role="status" aria-live="polite"></p>
+
+    <p id="title-storage-warning" class="storage-warning" role="note" hidden>
+      Warning: this browser view cannot keep its storage when the page closes, so your chronicle here is session-only and will be gone when you leave. Before exiting, use Copy Save Text or Download Save File below and keep that copy somewhere safe — you can paste or import it back next time.
+    </p>
+
+    <div class="title-save-tools" role="group" aria-label="Save file tools">
+      <button id="btn-export-save" type="button" class="util-btn">Download Save File</button>
+      <button id="btn-import-save" type="button" class="util-btn">Import Save File</button>
+      <button id="btn-copy-save" type="button" class="util-btn">Copy Save Text</button>
+      <button id="btn-paste-save" type="button" class="util-btn">Paste Save Text</button>
+      <input id="import-save-file" type="file" accept="application/json,.json" hidden>
+    </div>
+
+    <div id="title-save-text-panel" class="save-text-panel" hidden>
+      <label for="title-save-text-area" class="field-label" id="title-save-text-label">Save text</label>
+      <textarea id="title-save-text-area" class="save-text-area" rows="6" spellcheck="false"></textarea>
+      <div class="save-text-actions">
+        <button id="btn-title-paste-confirm" type="button" class="util-btn" hidden>Import Pasted Save</button>
+        <button id="btn-title-continue-after-import" type="button" class="util-btn" hidden>Continue Now</button>
+        <button id="btn-title-save-text-close" type="button" class="util-btn">Close</button>
       </div>
+      <p class="save-text-hint">For Copy: select all of the text above and copy it into a note you keep. For Paste: paste your saved text above, then choose Import Pasted Save.</p>
+    </div>
 
-      <p id="title-status" class="title-status" role="status" aria-live="polite"></p>
+    <div class="title-footer">
+      <button id="btn-title-mute" type="button" class="util-btn" aria-pressed="false">Sound: On (M)</button>
+    </div>
+  </section>
 
-      <p id="title-storage-warning" class="storage-warning" role="note" hidden>
-        Warning: this browser view cannot keep its storage when the page closes, so your chronicle here is session-only and will be gone when you leave. Before exiting, use Copy Save Text or Download Save File below and keep that copy somewhere safe — you can paste or import it back next time.
-      </p>
-
-      <div class="title-save-tools" role="group" aria-label="Save file tools">
-        <button id="btn-export-save" type="button" class="util-btn">Download Save File</button>
-        <button id="btn-import-save" type="button" class="util-btn">Import Save File</button>
-        <button id="btn-copy-save" type="button" class="util-btn">Copy Save Text</button>
-        <button id="btn-paste-save" type="button" class="util-btn">Paste Save Text</button>
-        <input id="import-save-file" type="file" accept="application/json,.json" hidden>
-      </div>
-
-      <div id="title-save-text-panel" class="save-text-panel" hidden>
-        <label for="title-save-text-area" class="field-label" id="title-save-text-label">Save text</label>
-        <textarea id="title-save-text-area" class="save-text-area" rows="6" spellcheck="false"></textarea>
-        <div class="save-text-actions">
-          <button id="btn-title-paste-confirm" type="button" class="util-btn" hidden>Import Pasted Save</button>
-          <button id="btn-title-continue-after-import" type="button" class="util-btn" hidden>Continue Now</button>
-          <button id="btn-title-save-text-close" type="button" class="util-btn">Close</button>
+  <!-- Settings Screen: holds the controls (one control per list item for
+       clean screen-reader reading) and the Story button showing the full
+       verbatim story text. -->
+  <section id="settings-screen" class="title-screen" aria-labelledby="settings-heading" hidden>
+    <div class="title-card">
+      <div id="settings-main">
+        <h2 id="settings-heading" class="settings-title" tabindex="-1">Settings</h2>
+        <h3 id="settings-controls-heading" class="settings-subheading">Controls</h3>
+        <ul id="settings-controls-list" class="controls-reference settings-controls-list" aria-labelledby="settings-controls-heading">
+          <li>Number keys 1 to 9: Choose the action carrying that number.</li>
+          <li>Up and Down Arrow keys: Move between choices in the current list.</li>
+          <li>Left and Right Arrow keys: Move between the Monsters, Items, Profile, and Travel tabs on a computer.</li>
+          <li>Enter: Choose the action you are standing on.</li>
+          <li>Escape: Step back, or close a panel you have opened.</li>
+          <li>Left Shift: Hear your active monster's health in battle, or your party leader's health in the field.</li>
+          <li>Right Shift: Hear the enemy's health in battle.</li>
+          <li>Tab: Toggle the game's own spoken narration on or off.</li>
+          <li>R: Repeat the last spoken line.</li>
+          <li>S: Save your chronicle.</li>
+          <li>M: Turn the sound on or off.</li>
+        </ul>
+        <div id="settings-actions" class="title-actions" role="group" aria-label="Settings choices">
+          <button id="btn-settings-story" type="button" class="action-btn action-btn-primary">Story</button>
+          <button id="btn-settings-back" type="button" class="action-btn">Back</button>
         </div>
-        <p class="save-text-hint">For Copy: select all of the text above and copy it into a note you keep. For Paste: paste your saved text above, then choose Import Pasted Save.</p>
       </div>
 
-      <div class="title-footer">
-        <button id="btn-title-mute" type="button" class="util-btn" aria-pressed="false">Sound: On (M)</button>
+      <div id="settings-story" hidden>
+        <h2 id="settings-story-heading" class="settings-title" tabindex="-1">Story</h2>
+        <div id="settings-story-body" class="story-body"></div>
+        <div id="settings-story-actions" class="title-actions" role="group" aria-label="Story actions">
+          <button id="btn-settings-story-back" type="button" class="action-btn">Back to Settings</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- New Game Flow: opening scene picture -> trainer name entry -> story
+       opening before gameplay begins. -->
+  <section id="new-game-screen" class="title-screen" aria-labelledby="new-game-heading" hidden>
+    <div class="title-card opening-card">
+      <div id="opening-scene-stage" class="scene-stage opening-scene-stage" aria-hidden="true"></div>
+
+      <div id="new-game-name-step" class="opening-step">
+        <h2 id="new-game-heading" class="settings-title" tabindex="-1">Name Your Tamer</h2>
+        <div class="title-form">
+          <label for="player-name-input" class="field-label">Tamer Name</label>
+          <input
+            id="player-name-input"
+            class="text-input"
+            type="text"
+            maxlength="24"
+            value="Alden"
+            autocomplete="off"
+          >
+        </div>
+        <div id="new-game-name-actions" class="title-actions" role="group" aria-label="Tamer name choices">
+          <button id="btn-name-continue" type="button" class="action-btn action-btn-primary">Confirm Name</button>
+          <button id="btn-new-game-back" type="button" class="action-btn">Back</button>
+        </div>
+      </div>
+
+      <div id="new-game-story-step" class="opening-step" hidden>
+        <h2 id="new-game-story-heading" class="settings-title" tabindex="-1">The Story</h2>
+        <div id="new-game-story-body" class="story-body"></div>
+        <div id="new-game-story-actions" class="title-actions" role="group" aria-label="Opening story choices">
+          <button id="btn-story-begin" type="button" class="action-btn action-btn-primary">Begin Journey</button>
+          <button id="btn-story-back" type="button" class="action-btn">Back</button>
+        </div>
       </div>
     </div>
   </section>
@@ -110,6 +158,12 @@
            about the place is spoken. Hidden during battle, when the
            battle stage below governs the screen. -->
       <div id="scene-stage" class="scene-stage" aria-hidden="true" hidden></div>
+
+      <!-- Capture payoff visual (sighted layer only): when a wild monster is
+           sealed, its illuminated manuscript page unfolds here alongside the
+           existing capture narration and cues. Strictly aria-hidden, never
+           enters the screen-reader flow, and lazily loaded only on capture. -->
+      <div id="capture-payoff" class="capture-payoff" aria-hidden="true" hidden></div>
 
       <!-- Battle HUD (visible only in battle): the two sprites on their
            plates (name, level, hit points) and the rolling two-line
@@ -283,6 +337,9 @@
               <li>R repeats the last spoken line.</li>
               <li>S saves your chronicle.</li>
               <li>M turns the sound on or off.</li>
+              <li>On a computer, Left and Right Arrow keys move between the Monsters, Items, Profile, and Travel tabs along the bottom; Up and Down move within the tab you are on, and Enter chooses. Travel sits just before Monsters as the tabs wrap around, and it shows the actions and directions open to you from where you currently stand.</li>
+              <li>Right Shift speaks the enemy's current health in battle. Left Shift speaks your own current health — the monster fighting for you in battle, or the leader of your party in the field.</li>
+              <li>Tab turns the game's own spoken narration on or off. On, the game speaks for itself, with no screen reader needed, and the screen-reader feed falls silent so only one voice speaks at a time. Off, the telling goes back to your screen reader — turn it off when you would rather have NVDA speak.</li>
             </ul>
             <div class="menu-list">
               <button type="button" id="btn-menu-controls-back">Back to Tamer Menu</button>

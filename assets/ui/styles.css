@@ -161,6 +161,68 @@ a:focus-visible {
   font-size: 1rem;
 }
 
+.title-card-main {
+  text-align: center;
+}
+
+.title-card-main .title-logo {
+  margin-bottom: 1.5rem;
+}
+
+.title-card-main .title-actions {
+  margin-bottom: 0;
+}
+
+.title-actions .action-btn {
+  justify-content: center;
+  text-align: center;
+  font-size: 1.04rem;
+  font-weight: 700;
+  padding: 0.78rem 1rem;
+}
+
+.opening-card {
+  max-width: 44rem;
+}
+
+.opening-scene-stage {
+  margin-bottom: 1.25rem;
+}
+
+.settings-title {
+  margin: 0 0 0.85rem;
+  font-family: var(--font-serif);
+  font-size: 1.55rem;
+  color: var(--accent-strong);
+  letter-spacing: 0.04em;
+}
+
+.settings-subheading {
+  margin: 0 0 0.55rem;
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+  color: var(--accent);
+}
+
+.settings-controls-list {
+  margin-bottom: 1.25rem;
+  gap: 0.5rem;
+}
+
+.story-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin: 0 0 1.35rem;
+  color: var(--text);
+  font-size: 1.02rem;
+  line-height: 1.6;
+}
+
+.story-line {
+  margin: 0;
+}
+
 .title-actions {
   display: flex;
   flex-direction: column;
@@ -168,14 +230,8 @@ a:focus-visible {
   margin-bottom: 1.25rem;
 }
 
-.title-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
+.title-actions:last-child {
+  margin-bottom: 0;
 }
 
 .title-status {
@@ -193,6 +249,16 @@ a:focus-visible {
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 1.25rem;
+}
+
+.title-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
 }
 
 /* Main Game Shell — Nick's screen law (Dec 26, 2026): the stage column
@@ -653,32 +719,128 @@ a:focus-visible {
   font-size: 0.96rem;
 }
 
-/* Bestiary */
+/* Bestiary — illuminated manuscript pages (sighted layer additive) */
 .bestiary-page {
   background: var(--bg);
   border: 1px solid var(--border-bright);
-  border-radius: 5px;
-  padding: 0.6rem 0.7rem;
-  margin-bottom: 0.6rem;
-  font-size: 0.9rem;
+  border-radius: 6px;
+  padding: 0.75rem 0.85rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.92rem;
+}
+
+.bestiary-page.has-art {
+  display: grid;
+  grid-template-columns: minmax(220px, 380px) minmax(0, 1fr);
+  gap: 1.1rem;
+  align-items: start;
+}
+
+.bestiary-page-art {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  background: #221a12;
+  border: 2px solid var(--border-bright);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(246, 206, 120, 0.22) inset;
+}
+
+.bestiary-art-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.bestiary-page-copy {
+  min-width: 0;
 }
 
 .bestiary-page-title {
-  margin: 0 0 0.25rem;
+  margin: 0 0 0.3rem;
   font-family: var(--font-serif);
   color: var(--accent-strong);
-  font-size: 0.98rem;
+  font-size: 1.15rem;
 }
 
 .bestiary-page-meta {
-  margin: 0 0 0.35rem;
-  font-size: 0.82rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.84rem;
   color: var(--text-muted);
 }
 
 .bestiary-page-text {
   margin: 0;
   color: var(--text);
+  line-height: 1.55;
+}
+
+/* Capture payoff visual — illuminated manuscript showcase on successful seal */
+.capture-payoff {
+  display: flex;
+  justify-content: center;
+  padding: 0.25rem 0;
+}
+
+.capture-payoff-card {
+  width: min(26rem, 100%);
+  background: radial-gradient(circle at top, #2c2216 0%, #1a140f 75%);
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  padding: 0.9rem 1rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+  cursor: pointer;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 24px rgba(224, 177, 83, 0.22);
+}
+
+.capture-payoff-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.15rem;
+}
+
+.capture-payoff-kicker {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.capture-payoff-title {
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--accent-strong);
+}
+
+.capture-payoff-art {
+  width: min(320px, 78vw);
+  aspect-ratio: 4 / 5;
+  background: #221a12;
+  border: 2px solid var(--border-bright);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(246, 206, 120, 0.28) inset;
+}
+
+.capture-art-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.capture-payoff-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  text-align: center;
 }
 
 .bestiary-list {
@@ -740,6 +902,12 @@ a:focus-visible {
   }
 }
 
+@media (max-width: 520px) {
+  .party-list {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 /* ---- Scene stage (visual backdrop of the current place) ----
    A wide hand-drawn picture of where you are standing, for sighted and
    low-vision players. It carries no text and no controls, sits in its
@@ -765,32 +933,75 @@ a:focus-visible {
   }
 }
 
-/* ---- Battle stage (visual mirror of the text HUD) ---- */
+/* ---- Battle stage (illuminated manuscript plates mirror of the fight) ---- */
 .battle-stage {
   position: relative;
-  height: 240px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  justify-items: center;
+  gap: clamp(0.65rem, 2.4vw, 2rem);
+  padding: clamp(0.75rem, 2vw, 1.4rem);
   margin-bottom: 10px;
   border-radius: 10px;
-  background: linear-gradient(180deg, #bfe3f2 0%, #dff0da 62%, #b9d99a 62.2%, #a5cc83 100%);
+  border: 2px solid var(--border-bright);
+  background:
+    radial-gradient(ellipse at 72% 38%, rgba(224, 155, 92, 0.14) 0%, transparent 52%),
+    radial-gradient(ellipse at 28% 68%, rgba(224, 177, 83, 0.12) 0%, transparent 52%),
+    radial-gradient(ellipse at 50% 45%, #2b2218 0%, #1a140f 65%, #120e0a 100%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(246, 206, 120, 0.14);
   overflow: hidden;
 }
-.stage-enemy {
-  position: absolute;
-  top: 10px;
-  right: 14px;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
 .stage-player {
-  position: absolute;
-  bottom: 10px;
-  left: 14px;
+  grid-column: 1;
+  grid-row: 1;
+  width: 100%;
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
 }
-.sprite { width: 104px; height: 104px; }
+.stage-enemy {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.55rem;
+}
+.sprite {
+  width: 156px;
+  height: 156px;
+}
+.sprite.sprite-art-plate {
+  width: min(260px, 100%);
+  height: auto;
+  aspect-ratio: 4 / 5;
+  background: #221a12;
+  border: 2px solid var(--border-bright);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(246, 206, 120, 0.22);
+}
+.sprite-enemy.sprite-art-plate {
+  width: min(296px, 100%);
+  border-color: #b87a52;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.68), 0 0 20px rgba(224, 123, 103, 0.18);
+}
+.sprite-player.sprite-art-plate {
+  width: min(264px, 100%);
+  border-color: var(--accent);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6), 0 0 16px rgba(224, 177, 83, 0.16);
+}
+.battle-art-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
 .sprite svg { width: 100%; height: 100%; display: block; }
 .sprite-player svg { transform: scaleX(-1); }
 .stage-plate {
@@ -798,8 +1009,12 @@ a:focus-visible {
   border: 2px solid #4a4438;
   border-radius: 8px;
   padding: 5px 9px 7px;
-  min-width: 128px;
+  width: min(264px, 100%);
+  min-width: 0;
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18);
+}
+.stage-enemy .stage-plate {
+  width: min(296px, 100%);
 }
 .plate-text {
   display: block;
@@ -807,7 +1022,7 @@ a:focus-visible {
   font-size: 0.86rem;
   color: #2e2a20;
   margin-bottom: 4px;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 .hpbar {
   height: 9px;
@@ -846,50 +1061,6 @@ a:focus-visible {
 }
 .menu-list { display: flex; flex-direction: column; gap: 8px; }
 .menu-list button { padding: 10px 12px; text-align: left; cursor: pointer; }
-
-/* Honest save warning + copy/paste save text (Dec 26, 2026) */
-.storage-warning {
-  margin: 0 0 1rem;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid var(--danger);
-  border-radius: 6px;
-  background: rgba(224, 123, 103, 0.14);
-  color: var(--text);
-  font-size: 0.94rem;
-  line-height: 1.5;
-}
-.save-text-panel {
-  margin: 0 0 1.25rem;
-  padding: 0.75rem;
-  background: var(--bg);
-  border: 1px solid var(--border-bright);
-  border-radius: 6px;
-}
-.save-text-area {
-  width: 100%;
-  padding: 0.6rem 0.7rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  line-height: 1.45;
-  resize: vertical;
-  word-break: break-all;
-}
-.save-text-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.6rem;
-}
-.save-text-hint {
-  margin: 0.6rem 0 0;
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
-#tamer-menu .save-text-panel { margin: 0.75rem 0 0; }
 /* Starter-choice artwork (Lodge): each of the three starter choices
    carries its monster's sprite beside the label, for eyes only (the
    span is aria-hidden in the DOM and the spoken game is unchanged).
@@ -948,12 +1119,6 @@ a:focus-visible {
   filter: brightness(0.8) saturate(0.88);
 }
 
-@media (max-width: 520px) {
-  .party-list {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
 /* ---- Screen law layout (Nick, Dec 26, 2026) ---- */
 
 /* Visually hidden but fully present for assistive tech: the live
@@ -984,6 +1149,23 @@ a:focus-visible {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }
 
+#tamer-menu.bestiary-open {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  width: min(56rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2.5rem);
+  z-index: 55;
+  box-shadow: 0 0 0 100vmax rgba(6, 4, 2, 0.62), 0 18px 50px rgba(0, 0, 0, 0.65);
+}
+
+#tamer-menu.bestiary-open .bestiary-list {
+  max-height: 13rem;
+}
+
 #tamer-menu h3 {
   margin: 0 0 0.6rem;
   font-family: var(--font-serif);
@@ -1009,13 +1191,59 @@ a:focus-visible {
 }
 
 .game-shell.in-battle .battle-stage {
-  height: 48vh;
-  min-height: 300px;
+  min-height: 320px;
 }
 
-.game-shell.in-battle .sprite {
+.game-shell.in-battle .sprite.sprite-svg-fallback {
   width: 156px;
   height: 156px;
+}
+
+.game-shell.in-battle .sprite-enemy.sprite-art-plate {
+  width: min(320px, calc(46vh * 0.8), 100%);
+  height: auto;
+}
+
+.game-shell.in-battle .sprite-player.sprite-art-plate {
+  width: min(280px, calc(42vh * 0.8), 100%);
+  height: auto;
+}
+
+@media (max-width: 720px) {
+  .bestiary-page.has-art {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .bestiary-page-art {
+    max-width: 340px;
+  }
+}
+
+@media (max-width: 560px) {
+  .battle-stage {
+    gap: 0.55rem;
+    padding: 0.6rem;
+  }
+
+  .game-shell.in-battle .battle-stage {
+    min-height: 240px;
+  }
+
+  .game-shell.in-battle .sprite-enemy.sprite-art-plate,
+  .game-shell.in-battle .sprite-player.sprite-art-plate {
+    width: 100%;
+    max-width: 100%;
+    max-height: 36vh;
+  }
+
+  .stage-plate {
+    padding: 4px 6px 5px;
+  }
+
+  .plate-text {
+    font-size: 0.78rem;
+  }
 }
 
 .game-shell.in-battle .battle-status {
@@ -1077,3 +1305,47 @@ a:focus-visible {
     display: none !important;
   }
 }
+
+/* Honest save warning + copy/paste save text (Dec 26, 2026) */
+.storage-warning {
+  margin: 0 0 1rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  background: rgba(224, 123, 103, 0.14);
+  color: var(--text);
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.save-text-panel {
+  margin: 0 0 1.25rem;
+  padding: 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border-bright);
+  border-radius: 6px;
+}
+.save-text-area {
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  resize: vertical;
+  word-break: break-all;
+}
+.save-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+.save-text-hint {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+#tamer-menu .save-text-panel { margin: 0.75rem 0 0; }

@@ -12556,6 +12556,7 @@ const { loadAdapters } = __require("ui/adapters.js");
 const { SoundEngine, MOVE_SOUNDS } = __require("ui/sound.js");
 const { MusicEngine } = __require("ui/music.js");
 const { getSprite } = __require("ui/sprites.js");
+const { getArtPath } = __require("ui/art-manifest.js");
 const { getScene } = __require("ui/scenes.js");
 const { NarrationBus } = __require("ui/narration.js");
 const { GameController } = __require("ui/game-controller.js");
@@ -12657,6 +12658,27 @@ async function initApp({
 
   const els = {
     titleScreen: doc.getElementById('title-screen'),
+    settingsScreen: doc.getElementById('settings-screen'),
+    settingsMain: doc.getElementById('settings-main'),
+    settingsHeading: doc.getElementById('settings-heading'),
+    settingsControlsList: doc.getElementById('settings-controls-list'),
+    btnSettingsStory: doc.getElementById('btn-settings-story'),
+    btnSettingsBack: doc.getElementById('btn-settings-back'),
+    settingsStory: doc.getElementById('settings-story'),
+    settingsStoryHeading: doc.getElementById('settings-story-heading'),
+    settingsStoryBody: doc.getElementById('settings-story-body'),
+    btnSettingsStoryBack: doc.getElementById('btn-settings-story-back'),
+    newGameScreen: doc.getElementById('new-game-screen'),
+    openingSceneStage: doc.getElementById('opening-scene-stage'),
+    newGameNameStep: doc.getElementById('new-game-name-step'),
+    newGameHeading: doc.getElementById('new-game-heading'),
+    btnNameContinue: doc.getElementById('btn-name-continue'),
+    btnNewGameBack: doc.getElementById('btn-new-game-back'),
+    newGameStoryStep: doc.getElementById('new-game-story-step'),
+    newGameStoryHeading: doc.getElementById('new-game-story-heading'),
+    newGameStoryBody: doc.getElementById('new-game-story-body'),
+    btnStoryBegin: doc.getElementById('btn-story-begin'),
+    btnStoryBack: doc.getElementById('btn-story-back'),
     gameScreen: doc.getElementById('game-screen'),
     nameInput: doc.getElementById('player-name-input'),
     btnNewGame: doc.getElementById('btn-new-game'),
@@ -12675,6 +12697,7 @@ async function initApp({
     btnTitleContinueAfterImport: doc.getElementById('btn-title-continue-after-import'),
     btnTitleSaveTextClose: doc.getElementById('btn-title-save-text-close'),
     importSaveFile: doc.getElementById('import-save-file'),
+    btnSettings: doc.getElementById('btn-settings'),
     btnTitleMute: doc.getElementById('btn-title-mute'),
     narrationLog: doc.getElementById('narration-log'),
     narrationCount: doc.getElementById('narration-count'),
@@ -12686,6 +12709,7 @@ async function initApp({
     tabTravel: doc.getElementById('tab-travel'),
     battleTicker: doc.getElementById('battle-ticker'),
     sceneStage: doc.getElementById('scene-stage'),
+    capturePayoff: doc.getElementById('capture-payoff'),
     battleStatus: doc.getElementById('battle-status'),
     endingPanel: doc.getElementById('demo-ending'),
     endingHeading: doc.getElementById('demo-ending-heading'),
@@ -12722,6 +12746,8 @@ async function initApp({
     bestiaryCounts: doc.getElementById('bestiary-counts'),
     bestiaryPage: doc.getElementById('bestiary-page'),
     bestiaryList: doc.getElementById('bestiary-list'),
+    tamerMenu: doc.getElementById('tamer-menu'),
+    tamerBestiaryView: doc.getElementById('tamer-menu-bestiary'),
   };
 
   let lastActionSignature = '';
@@ -12806,9 +12832,37 @@ async function initApp({
         break;
       case 'seal_throw':
         sound.playCombat('shuriken-throw', 0.8);
+        if (controller.battleSession && els.enemySprite) {
+          animateSprite(
+            els.enemySprite,
+            [
+              { transform: 'scale(1)', filter: 'brightness(1)' },
+              {
+                transform: 'scale(0.92)',
+                filter: 'brightness(1.25) drop-shadow(0 0 14px rgba(246, 206, 120, 0.85))',
+              },
+              { transform: 'scale(1.02)', filter: 'brightness(1.1)' },
+              { transform: 'scale(1)', filter: 'brightness(1)' },
+            ],
+            { duration: 420, easing: 'ease-in-out' }
+          );
+        }
         break;
       case 'seal_crack':
         sound.playCombat('rock-hit', 0.7);
+        if (controller.battleSession && els.enemySprite) {
+          animateSprite(
+            els.enemySprite,
+            [
+              { transform: 'translateX(0)' },
+              { transform: 'translateX(-10px) rotate(-1.5deg)' },
+              { transform: 'translateX(10px) rotate(1.5deg)' },
+              { transform: 'translateX(-6px) rotate(-0.8deg)' },
+              { transform: 'translateX(0)' },
+            ],
+            { duration: 360, easing: 'ease-out' }
+          );
+        }
         break;
       default:
         break;
@@ -12979,8 +13033,14 @@ async function initApp({
   let liveSceneSig = null;
   let liveSceneBoundaryId = 0;
 
+  // Main menu / opening flow view state (while controller.screen === 'title'):
+  // 'main' | 'settings' | 'settings_story' | 'new_game_name' | 'new_game_story'
+  let titleView = 'main';
+  let pendingPlayerName = 'Alden';
+  let lastRenderedScreen = null;
+
   function sceneSignatureFor(snap) {
-    if (!snap || snap.screen === 'title') return 'title';
+    if (!snap || snap.screen === 'title') return `title|${titleView}`;
     if (snap.battle) return 'battle';
     return `field|${snap.location?.id || ''}|${snap.subview || 'main'}`;
   }
@@ -13048,12 +13108,73 @@ async function initApp({
     return `${snap.location?.name || 'SEALBOUND'} — Choose an Action`;
   }
 
+  // Lazily create a decorative manuscript image element for a species.
+  // Always aria-hidden and empty-alt so images never enter screen-reader
+  // flow; loading="lazy" and decoding="async" defer decode/fetch until
+  // rendered, and callers mount the element only when the view is shown.
+  function createArtImage(speciesId, className) {
+    const artPath = getArtPath(speciesId);
+    if (!artPath) return null;
+    const img = createEl(doc, 'img', className);
+    img.src = artPath;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.setAttribute('src', artPath);
+    img.setAttribute('alt', '');
+    img.setAttribute('loading', 'lazy');
+    img.setAttribute('decoding', 'async');
+    img.setAttribute('aria-hidden', 'true');
+    img.dataset.speciesId = speciesId;
+    return img;
+  }
+
   function setStageSide(spriteEl, plateEl, fillEl, mon) {
-    if (spriteEl) spriteEl.innerHTML = mon ? getSprite(mon.speciesId) || '' : '';
+    if (spriteEl) {
+      if (!mon) {
+        clearChildren(spriteEl);
+        spriteEl.innerHTML = '';
+        classRemove(spriteEl, 'sprite-art-plate');
+        classRemove(spriteEl, 'sprite-svg-fallback');
+        delete spriteEl.dataset.renderedSpecies;
+        delete spriteEl.dataset.artMode;
+      } else {
+        const artPath = getArtPath(mon.speciesId);
+        if (artPath) {
+          if (spriteEl.dataset.renderedSpecies !== mon.speciesId || spriteEl.dataset.artMode !== 'plate') {
+            clearChildren(spriteEl);
+            spriteEl.innerHTML = '';
+            classAdd(spriteEl, 'sprite-art-plate');
+            classRemove(spriteEl, 'sprite-svg-fallback');
+            const img = createArtImage(mon.speciesId, 'battle-art-img');
+            if (img) {
+              img.addEventListener('error', () => {
+                if (spriteEl.dataset.renderedSpecies !== mon.speciesId) return;
+                clearChildren(spriteEl);
+                classRemove(spriteEl, 'sprite-art-plate');
+                classAdd(spriteEl, 'sprite-svg-fallback');
+                spriteEl.innerHTML = getSprite(mon.speciesId) || '';
+                spriteEl.dataset.artMode = 'svg';
+              });
+              spriteEl.appendChild(img);
+            }
+            spriteEl.dataset.renderedSpecies = mon.speciesId;
+            spriteEl.dataset.artMode = 'plate';
+          }
+        } else if (spriteEl.dataset.renderedSpecies !== mon.speciesId || spriteEl.dataset.artMode !== 'svg') {
+          clearChildren(spriteEl);
+          classRemove(spriteEl, 'sprite-art-plate');
+          classAdd(spriteEl, 'sprite-svg-fallback');
+          spriteEl.innerHTML = getSprite(mon.speciesId) || '';
+          spriteEl.dataset.renderedSpecies = mon.speciesId;
+          spriteEl.dataset.artMode = 'svg';
+        }
+      }
+    }
     if (plateEl) plateEl.textContent = mon ? `${mon.name} · Lv ${mon.level} · HP ${mon.hp}/${mon.maxHp}` : '';
     if (fillEl && mon) {
       const pct = Math.max(0, Math.min(100, Math.round((mon.hp / mon.maxHp) * 100)));
-      fillEl.style.width = `${pct}%`;
+      if (fillEl.style) fillEl.style.width = `${pct}%`;
       fillEl.className = `hp-fill${pct <= 25 ? ' hp-low' : pct <= 50 ? ' hp-mid' : ''}`;
     }
   }
@@ -13078,13 +13199,15 @@ async function initApp({
     if (typeof el.getAnimations === 'function') {
       for (const a of el.getAnimations()) a.cancel();
     }
-    el.style.opacity = '';
+    if (el.style) el.style.opacity = '';
   }
 
   function renderBattleHud(snap) {
     if (!els.battleStatus) return;
     if (!snap.battle) {
       els.battleStatus.hidden = true;
+      setStageSide(els.enemySprite, els.enemyPlateText, null, null);
+      setStageSide(els.playerSprite, els.playerPlateText, null, null);
       stageState.enemyKey = null;
       stageState.playerKey = null;
       stageState.enemyHp = null;
@@ -13132,12 +13255,15 @@ async function initApp({
       // Enemy took a hit: ours lunges, the enemy flashes and shudders.
       animateSprite(els.playerSprite, [
         { transform: 'translate(0, 0)' },
-        { transform: 'translate(16px, -8px)', offset: 0.35 },
+        { transform: 'translate(18px, -8px)', offset: 0.35 },
         { transform: 'translate(0, 0)' },
       ], { duration: 300, easing: 'ease-in-out' });
       animateSprite(els.enemySprite, [
-        { opacity: '1' }, { opacity: '0.25' }, { opacity: '1' },
-        { opacity: '0.35' }, { opacity: '1' },
+        { opacity: '1', transform: 'translateX(0)' },
+        { opacity: '0.28', transform: 'translateX(8px)' },
+        { opacity: '1', transform: 'translateX(-6px)' },
+        { opacity: '0.35', transform: 'translateX(4px)' },
+        { opacity: '1', transform: 'translateX(0)' },
       ], { duration: 320 });
       if (enemy.hp <= 0) {
         animateSprite(els.enemySprite, [
@@ -13150,12 +13276,15 @@ async function initApp({
     if (player && stageState.playerHp !== null && player.hp < stageState.playerHp) {
       animateSprite(els.enemySprite, [
         { transform: 'translate(0, 0)' },
-        { transform: 'translate(-16px, 8px)', offset: 0.35 },
+        { transform: 'translate(-18px, 8px)', offset: 0.35 },
         { transform: 'translate(0, 0)' },
       ], { duration: 300, easing: 'ease-in-out' });
       animateSprite(els.playerSprite, [
-        { opacity: '1' }, { opacity: '0.25' }, { opacity: '1' },
-        { opacity: '0.35' }, { opacity: '1' },
+        { opacity: '1', transform: 'translateX(0)' },
+        { opacity: '0.28', transform: 'translateX(-8px)' },
+        { opacity: '1', transform: 'translateX(6px)' },
+        { opacity: '0.35', transform: 'translateX(-4px)' },
+        { opacity: '1', transform: 'translateX(0)' },
       ], { duration: 320 });
       if (player.hp <= 0) {
         animateSprite(els.playerSprite, [
@@ -13757,6 +13886,82 @@ async function initApp({
     }
   }
 
+  // Capture payoff visual (sighted layer only, aria-hidden): when a wild
+  // monster is sealed, present its illuminated manuscript page prominently
+  // alongside the existing capture narration and cues. Lazily mounts the
+  // image only when a capture occurs, never steals focus, and clears on
+  // click or the player's next action.
+  const SEAL_TIER_LABELS = {
+    clay: 'Clay Seal',
+    iron: 'Iron Seal',
+    silver: 'Silver Seal',
+    sovereign: 'Sovereign Seal',
+  };
+  let lastCapturePayoffId = null;
+
+  function renderCapturePayoff(snap) {
+    if (!els.capturePayoff) return;
+    const cap = snap.capturePayoff;
+    if (!cap) {
+      if (lastCapturePayoffId !== null || !els.capturePayoff.hidden) {
+        els.capturePayoff.hidden = true;
+        clearChildren(els.capturePayoff);
+        lastCapturePayoffId = null;
+      }
+      return;
+    }
+    if (cap.id === lastCapturePayoffId && !els.capturePayoff.hidden) return;
+    lastCapturePayoffId = cap.id;
+    clearChildren(els.capturePayoff);
+
+    const card = createEl(doc, 'div', 'capture-payoff-card');
+    card.dataset.speciesId = cap.speciesId;
+
+    const header = createEl(doc, 'div', 'capture-payoff-header');
+    header.appendChild(createEl(doc, 'span', 'capture-payoff-kicker', 'Illuminated Page Earned'));
+    header.appendChild(createEl(doc, 'span', 'capture-payoff-title', `${cap.name} · Lv ${cap.level}`));
+    card.appendChild(header);
+
+    const artFrame = createEl(doc, 'div', 'capture-payoff-art');
+    artFrame.setAttribute('aria-hidden', 'true');
+    const img = createArtImage(cap.speciesId, 'capture-art-img');
+    if (img) {
+      artFrame.appendChild(img);
+    } else {
+      artFrame.innerHTML = getSprite(cap.speciesId) || '';
+    }
+    card.appendChild(artFrame);
+
+    const sealLabel = SEAL_TIER_LABELS[cap.sealTier] || 'Seal';
+    card.appendChild(
+      createEl(
+        doc,
+        'span',
+        'capture-payoff-hint',
+        `Bound in ${sealLabel} · Click plate or choose your next action to continue`
+      )
+    );
+
+    els.capturePayoff.appendChild(card);
+    els.capturePayoff.hidden = false;
+    animateSprite(
+      card,
+      [
+        { transform: 'scale(0.94) translateY(8px)', opacity: '0' },
+        { transform: 'scale(1) translateY(0)', opacity: '1' },
+      ],
+      { duration: 380, easing: 'ease-out' }
+    );
+  }
+
+  let lastBestiaryPageSig = null;
+
+  function isBestiaryOpen() {
+    const menuOpen = !els.tamerMenu || !els.tamerMenu.hidden;
+    const viewOpen = !els.tamerBestiaryView || !els.tamerBestiaryView.hidden;
+    return menuOpen && viewOpen;
+  }
+
   function renderBestiary(snap) {
     if (!els.bestiaryList) return;
     const b = snap.bestiary;
@@ -13765,30 +13970,53 @@ async function initApp({
     }
 
     if (els.bestiaryPage) {
-      clearChildren(els.bestiaryPage);
-      if (b.activeEntry) {
-        const entry = b.activeEntry;
-        els.bestiaryPage.appendChild(createEl(doc, 'h3', 'bestiary-page-title', entry.name));
-        els.bestiaryPage.appendChild(
-          createEl(
-            doc,
-            'p',
-            'bestiary-page-meta',
-            `${entry.sealed ? 'Sealed Page' : 'Sighted Only'}${entry.types.length ? ` · ${entry.types.join('/')}` : ''}${
-              entry.line ? ` · ${entry.line}` : ''
-            }`
-          )
-        );
-        els.bestiaryPage.appendChild(createEl(doc, 'p', 'bestiary-page-text', entry.pageText));
-      } else {
-        els.bestiaryPage.appendChild(
-          createEl(
-            doc,
-            'p',
-            'bestiary-page-text',
-            'The Bestiary pages are blank. Seal monsters along your journey to earn their illuminated entries.'
-          )
-        );
+      const open = isBestiaryOpen();
+      const entry = b.activeEntry;
+      const artPath = open && entry ? getArtPath(entry.id) : null;
+      const pageSig = entry
+        ? `${open ? 'open' : 'closed'}|${entry.id}|${entry.sealed ? '1' : '0'}|${artPath || ''}|${entry.pageText}`
+        : `${open ? 'open' : 'closed'}|empty`;
+
+      if (pageSig !== lastBestiaryPageSig) {
+        lastBestiaryPageSig = pageSig;
+        clearChildren(els.bestiaryPage);
+        if (entry) {
+          const textWrap = createEl(doc, 'div', 'bestiary-page-copy');
+          textWrap.appendChild(createEl(doc, 'h3', 'bestiary-page-title', entry.name));
+          textWrap.appendChild(
+            createEl(
+              doc,
+              'p',
+              'bestiary-page-meta',
+              `${entry.sealed ? 'Sealed Page' : 'Sighted Only'}${entry.types.length ? ` · ${entry.types.join('/')}` : ''}${
+                entry.line ? ` · ${entry.line}` : ''
+              }`
+            )
+          );
+          textWrap.appendChild(createEl(doc, 'p', 'bestiary-page-text', entry.pageText));
+
+          if (artPath) {
+            classAdd(els.bestiaryPage, 'has-art');
+            const artFrame = createEl(doc, 'div', 'bestiary-page-art');
+            artFrame.setAttribute('aria-hidden', 'true');
+            const img = createArtImage(entry.id, 'bestiary-art-img');
+            if (img) artFrame.appendChild(img);
+            els.bestiaryPage.appendChild(artFrame);
+          } else {
+            classRemove(els.bestiaryPage, 'has-art');
+          }
+          els.bestiaryPage.appendChild(textWrap);
+        } else {
+          classRemove(els.bestiaryPage, 'has-art');
+          els.bestiaryPage.appendChild(
+            createEl(
+              doc,
+              'p',
+              'bestiary-page-text',
+              'The Bestiary pages are blank. Seal monsters along your journey to earn their illuminated entries.'
+            )
+          );
+        }
       }
     }
 
@@ -13847,14 +14075,81 @@ async function initApp({
     }
   }
 
+  function renderStoryParagraphs(container, lines) {
+    if (!container) return;
+    clearChildren(container);
+    for (const line of lines) {
+      container.appendChild(createEl(doc, 'p', 'story-line', line));
+    }
+  }
+
+  function speakOverlayLines(lines) {
+    if (spokenNarrationOn) {
+      for (const line of lines) {
+        speakWithGameVoice(line);
+      }
+    } else if (els.narrationLive) {
+      for (const line of lines) {
+        const liveLine = createEl(doc, 'p', '', line);
+        liveLine.dataset.entryId = String(liveSceneBoundaryId);
+        els.narrationLive.appendChild(liveLine);
+      }
+    }
+  }
+
+  function resetChronicleForNewGame() {
+    if (spokenNarrationOn) cancelGameVoice();
+    narration.clear();
+    clearChildren(els.narrationLog);
+    clearChildren(els.narrationLive);
+    if (els.narrationCount) {
+      els.narrationCount.textContent = '0 lines';
+    }
+    liveSceneBoundaryId = 0;
+  }
+
   function render(snap) {
+    const prevScreen = lastRenderedScreen;
+    if (snap.screen === 'title' && prevScreen && prevScreen !== 'title') {
+      titleView = 'main';
+    }
+    if (snap.screen !== 'title') {
+      titleView = 'main';
+    }
+    lastRenderedScreen = snap.screen;
+
     syncMuteButtons();
     flushStaleLiveSpeech(snap);
     renderTabs(snap);
 
     if (snap.screen === 'title') {
       music.stop();
-      if (els.titleScreen) els.titleScreen.hidden = false;
+      renderCapturePayoff(snap);
+      const showMain = titleView === 'main';
+      const showSettings = titleView === 'settings' || titleView === 'settings_story';
+      const showNewGame = titleView === 'new_game_name' || titleView === 'new_game_story';
+
+      if (els.titleScreen) els.titleScreen.hidden = !showMain;
+      if (els.settingsScreen) {
+        els.settingsScreen.hidden = !showSettings;
+        els.settingsScreen.setAttribute(
+          'aria-labelledby',
+          titleView === 'settings_story' ? 'settings-story-heading' : 'settings-heading'
+        );
+      }
+      if (els.settingsMain) els.settingsMain.hidden = titleView !== 'settings';
+      if (els.settingsStory) els.settingsStory.hidden = titleView !== 'settings_story';
+
+      if (els.newGameScreen) {
+        els.newGameScreen.hidden = !showNewGame;
+        els.newGameScreen.setAttribute(
+          'aria-labelledby',
+          titleView === 'new_game_story' ? 'new-game-story-heading' : 'new-game-heading'
+        );
+      }
+      if (els.newGameNameStep) els.newGameNameStep.hidden = titleView !== 'new_game_name';
+      if (els.newGameStoryStep) els.newGameStoryStep.hidden = titleView !== 'new_game_story';
+
       if (els.gameScreen) els.gameScreen.hidden = true;
       if (els.titleStorageWarning) {
         const sessionOnly = typeof snap.storageSessionOnly === 'boolean' ? snap.storageSessionOnly : isSessionOnlyStorage(safeStorage);
@@ -13871,6 +14166,10 @@ async function initApp({
           ? 'Resume your chronicle from browser storage.'
           : 'No saved chronicle in this browser yet.';
       }
+
+      if (prevScreen && prevScreen !== 'title' && els.btnNewGame && typeof els.btnNewGame.focus === 'function') {
+        els.btnNewGame.focus();
+      }
       return;
     }
 
@@ -13885,6 +14184,8 @@ async function initApp({
     }
 
     if (els.titleScreen) els.titleScreen.hidden = true;
+    if (els.settingsScreen) els.settingsScreen.hidden = true;
+    if (els.newGameScreen) els.newGameScreen.hidden = true;
     if (els.gameScreen) {
       els.gameScreen.hidden = false;
       // The shell carries the battle state as a class: in battle the
@@ -13896,6 +14197,7 @@ async function initApp({
     renderBattleHud(snap);
     updateBattleTicker();
     renderScene(snap);
+    renderCapturePayoff(snap);
     renderControls(snap);
     renderParty(snap);
     renderPartyPopup(snap);
@@ -13909,20 +14211,77 @@ async function initApp({
   // Event bindings
   if (els.btnNewGame) {
     els.btnNewGame.addEventListener('click', () => {
+      if (els.newGameScreen && els.newGameNameStep && els.newGameStoryStep) {
+        titleView = 'new_game_name';
+        if (els.openingSceneStage) {
+          els.openingSceneStage.innerHTML = getScene('hollowbrook') || '';
+        }
+        render(controller.getSnapshot());
+        if (els.nameInput && typeof els.nameInput.focus === 'function') {
+          els.nameInput.focus();
+        } else if (els.newGameHeading && typeof els.newGameHeading.focus === 'function') {
+          els.newGameHeading.focus();
+        }
+        return;
+      }
       const name = els.nameInput ? els.nameInput.value : 'Alden';
-      setTitleStatus('');
       controller.startNewGame(name);
       const firstBtn = els.controlsList && els.controlsList.firstElementChild;
       if (firstBtn && typeof firstBtn.focus === 'function') firstBtn.focus();
     });
   }
 
-  function setTitleStatus(text) {
-    if (els.titleStatus) els.titleStatus.textContent = text || '';
+  if (els.btnNameContinue) {
+    els.btnNameContinue.addEventListener('click', () => {
+      const rawName = els.nameInput ? els.nameInput.value : 'Alden';
+      pendingPlayerName = (rawName || 'Alden').trim() || 'Alden';
+      const storyLines = controller.getOpeningStoryLines(pendingPlayerName);
+      resetChronicleForNewGame();
+      for (const line of storyLines) {
+        narration.emit({ type: 'narration', text: line });
+      }
+      renderStoryParagraphs(els.newGameStoryBody, storyLines);
+      titleView = 'new_game_story';
+      render(controller.getSnapshot());
+      if (els.newGameStoryHeading && typeof els.newGameStoryHeading.focus === 'function') {
+        els.newGameStoryHeading.focus();
+      }
+    });
+  }
+
+  if (els.btnNewGameBack) {
+    els.btnNewGameBack.addEventListener('click', () => {
+      titleView = 'main';
+      render(controller.getSnapshot());
+      if (els.btnNewGame && typeof els.btnNewGame.focus === 'function') {
+        els.btnNewGame.focus();
+      }
+    });
+  }
+
+  if (els.btnStoryBegin) {
+    els.btnStoryBegin.addEventListener('click', () => {
+      titleView = 'main';
+      controller.startNewGame(pendingPlayerName, { skipOpeningNarration: true });
+      const firstBtn = els.controlsList && els.controlsList.firstElementChild;
+      if (firstBtn && typeof firstBtn.focus === 'function') firstBtn.focus();
+    });
+  }
+
+  if (els.btnStoryBack) {
+    els.btnStoryBack.addEventListener('click', () => {
+      resetChronicleForNewGame();
+      titleView = 'new_game_name';
+      render(controller.getSnapshot());
+      if (els.nameInput && typeof els.nameInput.focus === 'function') {
+        els.nameInput.focus();
+      }
+    });
   }
 
   if (els.btnContinue) {
     els.btnContinue.addEventListener('click', () => {
+      titleView = 'main';
       if (!controller.hasSave()) {
         setTitleStatus(
           'No saved chronicle was found in this browser. A save lives in the one browser that played it, so if you played in a different browser or app view, use Import Save File below with the save file you downloaded, or begin a new game.'
@@ -13934,6 +14293,53 @@ async function initApp({
       const firstBtn = els.controlsList && els.controlsList.firstElementChild;
       if (firstBtn && typeof firstBtn.focus === 'function') firstBtn.focus();
     });
+  }
+
+  if (els.btnSettings) {
+    els.btnSettings.addEventListener('click', () => {
+      titleView = 'settings';
+      render(controller.getSnapshot());
+      if (els.settingsHeading && typeof els.settingsHeading.focus === 'function') {
+        els.settingsHeading.focus();
+      }
+    });
+  }
+
+  if (els.btnSettingsBack) {
+    els.btnSettingsBack.addEventListener('click', () => {
+      titleView = 'main';
+      render(controller.getSnapshot());
+      if (els.btnSettings && typeof els.btnSettings.focus === 'function') {
+        els.btnSettings.focus();
+      }
+    });
+  }
+
+  if (els.btnSettingsStory) {
+    els.btnSettingsStory.addEventListener('click', () => {
+      const storyLines = controller.getOpeningStoryLines('Tamer');
+      renderStoryParagraphs(els.settingsStoryBody, storyLines);
+      titleView = 'settings_story';
+      render(controller.getSnapshot());
+      speakOverlayLines(storyLines);
+      if (els.settingsStoryHeading && typeof els.settingsStoryHeading.focus === 'function') {
+        els.settingsStoryHeading.focus();
+      }
+    });
+  }
+
+  if (els.btnSettingsStoryBack) {
+    els.btnSettingsStoryBack.addEventListener('click', () => {
+      titleView = 'settings';
+      render(controller.getSnapshot());
+      if (els.btnSettingsStory && typeof els.btnSettingsStory.focus === 'function') {
+        els.btnSettingsStory.focus();
+      }
+    });
+  }
+
+  function setTitleStatus(text) {
+    if (els.titleStatus) els.titleStatus.textContent = text || '';
   }
 
   // Save-file tools: browser storage is per-browser and in-app views can
@@ -14057,9 +14463,11 @@ async function initApp({
       setTitleStatus('Paste your save text into the text box below, then choose Import Pasted Save.');
     });
   }
+
   if (els.btnTitleSaveTextClose) {
     els.btnTitleSaveTextClose.addEventListener('click', hideTitleSaveText);
   }
+
   if (els.btnTitleContinueAfterImport) {
     els.btnTitleContinueAfterImport.addEventListener('click', () => {
       hideTitleSaveText();
@@ -14135,13 +14543,18 @@ async function initApp({
     }
   }
 
+  if (els.capturePayoff && typeof els.capturePayoff.addEventListener === 'function') {
+    els.capturePayoff.addEventListener('click', () => {
+      controller.dismissCapturePayoff();
+    });
+  }
+
   if (els.btnTitleMute) els.btnTitleMute.addEventListener('click', handleMuteToggle);
 
   // Tamer Menu — the profile (Nick's screen law, Dec 26, 2026): the
   // "Tamer <name>" button at the bottom right is the door to everything
-  // a player digs into — Save, the save-text bridge, Controls, the
-  // Chronicle, the Purse & Seals, and the Bestiary — so none of it
-  // stands on the main screen.
+  // a player digs into — Save, Controls, the Chronicle, the Purse &
+  // Seals, and the Bestiary — so none of it stands on the main screen.
   const tamerEls = {
     menu: doc.getElementById('tamer-menu'),
     main: doc.getElementById('tamer-menu-main'),
@@ -14149,6 +14562,27 @@ async function initApp({
     confirmText: doc.getElementById('tamer-menu-confirm-text'),
     btnSave: doc.getElementById('btn-menu-save'),
     btnDownload: doc.getElementById('btn-menu-download'),
+    btnTitle: doc.getElementById('btn-menu-title'),
+    btnDelete: doc.getElementById('btn-menu-delete'),
+    btnClose: doc.getElementById('btn-menu-close'),
+    btnDeleteConfirm: doc.getElementById('btn-menu-delete-confirm'),
+    btnDeleteCancel: doc.getElementById('btn-menu-delete-cancel'),
+    btnControls: doc.getElementById('btn-menu-controls'),
+    controlsView: doc.getElementById('tamer-menu-controls'),
+    controlsHeading: doc.getElementById('tamer-controls-heading'),
+    btnControlsBack: doc.getElementById('btn-menu-controls-back'),
+    btnChronicle: doc.getElementById('btn-menu-chronicle'),
+    chronicleView: doc.getElementById('tamer-menu-chronicle'),
+    chronicleHeading: doc.getElementById('tamer-chronicle-heading'),
+    btnChronicleBack: doc.getElementById('btn-menu-chronicle-back'),
+    btnPurse: doc.getElementById('btn-menu-purse'),
+    purseView: doc.getElementById('tamer-menu-purse'),
+    purseHeading: doc.getElementById('tamer-purse-heading'),
+    btnPurseBack: doc.getElementById('btn-menu-purse-back'),
+    btnBestiary: doc.getElementById('btn-menu-bestiary'),
+    bestiaryView: doc.getElementById('tamer-menu-bestiary'),
+    bestiaryHeading: doc.getElementById('tamer-bestiary-heading'),
+    btnBestiaryBack: doc.getElementById('btn-menu-bestiary-back'),
     btnCopy: doc.getElementById('btn-menu-copy'),
     btnPaste: doc.getElementById('btn-menu-paste'),
     saveTextPanel: doc.getElementById('tamer-save-text-panel'),
@@ -14180,9 +14614,7 @@ async function initApp({
   };
 
   // Every sub-view of the menu, so opening one hides the rest and
-  // closing the menu resets to the main list. The save-text panel is
-  // one of the views: the Copy/Paste entries open it from the main
-  // list, and any view switch puts it away again.
+  // closing the menu resets to the main list.
   const tamerViews = [
     tamerEls.confirm,
     tamerEls.saveTextPanel,
@@ -14197,10 +14629,21 @@ async function initApp({
     for (const v of tamerViews) {
       if (v) v.hidden = v !== view;
     }
+    if (tamerEls.menu) {
+      if (view === tamerEls.bestiaryView && !tamerEls.menu.hidden) {
+        classAdd(tamerEls.menu, 'bestiary-open');
+      } else {
+        classRemove(tamerEls.menu, 'bestiary-open');
+      }
+    }
+    renderBestiary(controller.getSnapshot());
   }
 
   function closeTamerMenu() {
-    if (tamerEls.menu) tamerEls.menu.hidden = true;
+    if (tamerEls.menu) {
+      tamerEls.menu.hidden = true;
+      classRemove(tamerEls.menu, 'bestiary-open');
+    }
     showTamerView(null);
     if (els.playerMeta) els.playerMeta.setAttribute('aria-expanded', 'false');
   }
@@ -14220,6 +14663,7 @@ async function initApp({
     }
     if (tamerEls.btnPasteConfirm) tamerEls.btnPasteConfirm.hidden = mode !== 'paste';
   }
+
   function hideTamerSaveText() {
     if (tamerEls.saveTextPanel) tamerEls.saveTextPanel.hidden = true;
   }
@@ -14321,8 +14765,6 @@ async function initApp({
   }
   if (tamerEls.btnDownload) {
     tamerEls.btnDownload.addEventListener('click', () => {
-      // Prefer the exact stored string so this file matches the title
-      // screen download byte-for-byte; fall back to the live export.
       const text = getStoredSaveText() || controller.exportSaveText();
       if (text) {
         const blob = new Blob([text], { type: 'application/json' });
@@ -14344,6 +14786,7 @@ async function initApp({
       closeTamerMenu();
     });
   }
+
   if (tamerEls.btnCopy) {
     tamerEls.btnCopy.addEventListener('click', async () => {
       const text = getStoredSaveText() || controller.exportSaveText();
@@ -14361,15 +14804,18 @@ async function initApp({
       });
     });
   }
+
   if (tamerEls.btnPaste) {
     tamerEls.btnPaste.addEventListener('click', () => {
       showTamerSaveText('paste', '');
       narration.emit({ type: 'system', text: 'Paste your save text into the text box in the Tamer Menu, then choose Import Pasted Save.' });
     });
   }
+
   if (tamerEls.btnSaveTextClose) {
     tamerEls.btnSaveTextClose.addEventListener('click', hideTamerSaveText);
   }
+
   if (tamerEls.btnPasteConfirm) {
     tamerEls.btnPasteConfirm.addEventListener('click', () => {
       const text = tamerEls.saveTextArea ? tamerEls.saveTextArea.value : '';
@@ -14530,9 +14976,18 @@ async function initApp({
     if (isTyping) {
       // Only the tamer-name field submits on Enter. Save-text areas are
       // also text inputs, and Enter inside one must never start a game.
-      if (ev.key === 'Enter' && ev.target === els.nameInput && controller.screen === 'title' && els.btnNewGame) {
-        ev.preventDefault();
-        els.btnNewGame.click();
+      if (controller.screen === 'title' && ev.target === els.nameInput) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          if (titleView === 'new_game_name' && els.btnNameContinue) {
+            els.btnNameContinue.click();
+          } else if (els.btnNewGame) {
+            els.btnNewGame.click();
+          }
+        } else if (ev.key === 'Escape' && titleView === 'new_game_name' && els.btnNewGameBack) {
+          ev.preventDefault();
+          els.btnNewGameBack.click();
+        }
       }
       return;
     }
@@ -14540,6 +14995,18 @@ async function initApp({
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
 
     const key = ev.key;
+
+    function moveFocusInList(buttons) {
+      const list = buttons.filter((b) => b && !b.disabled);
+      if (!list.length) return;
+      ev.preventDefault();
+      const curIdx = list.indexOf(doc.activeElement);
+      const delta = key === 'ArrowDown' || key === 'ArrowRight' ? 1 : -1;
+      const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + list.length) % list.length;
+      if (typeof list[nextIdx].focus === 'function') {
+        list[nextIdx].focus();
+      }
+    }
 
     // Mute shortcut works on both Title and Play screens
     if (key === 'm' || key === 'M') {
@@ -14563,12 +15030,64 @@ async function initApp({
     }
 
     if (controller.screen === 'title') {
+      const isArrow = key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowRight' || key === 'ArrowLeft';
+      if (titleView === 'settings') {
+        if (key === 'Escape' && els.btnSettingsBack) {
+          ev.preventDefault();
+          els.btnSettingsBack.click();
+        } else if (key === '1' && els.btnSettingsStory) {
+          ev.preventDefault();
+          els.btnSettingsStory.click();
+        } else if (isArrow) {
+          moveFocusInList([els.btnSettingsStory, els.btnSettingsBack]);
+        }
+        return;
+      }
+      if (titleView === 'settings_story') {
+        if (key === 'Escape' && els.btnSettingsStoryBack) {
+          ev.preventDefault();
+          els.btnSettingsStoryBack.click();
+        } else if (isArrow) {
+          moveFocusInList([els.btnSettingsStoryBack]);
+        }
+        return;
+      }
+      if (titleView === 'new_game_name') {
+        if (key === 'Escape' && els.btnNewGameBack) {
+          ev.preventDefault();
+          els.btnNewGameBack.click();
+        } else if (isArrow) {
+          moveFocusInList([els.btnNameContinue, els.btnNewGameBack]);
+        }
+        return;
+      }
+      if (titleView === 'new_game_story') {
+        if (key === '1' && els.btnStoryBegin) {
+          ev.preventDefault();
+          els.btnStoryBegin.click();
+        } else if (key === 'Escape' && els.btnStoryBack) {
+          ev.preventDefault();
+          els.btnStoryBack.click();
+        } else if (key === 'r' || key === 'R') {
+          ev.preventDefault();
+          narration.repeatLast();
+          render(controller.getSnapshot());
+        } else if (isArrow) {
+          moveFocusInList([els.btnStoryBegin, els.btnStoryBack]);
+        }
+        return;
+      }
       if (key === '1' && els.btnNewGame) {
         ev.preventDefault();
         els.btnNewGame.click();
       } else if (key === '2' && els.btnContinue && !els.btnContinue.disabled) {
         ev.preventDefault();
         els.btnContinue.click();
+      } else if (key === '3' && els.btnSettings) {
+        ev.preventDefault();
+        els.btnSettings.click();
+      } else if (isArrow) {
+        moveFocusInList([els.btnNewGame, els.btnContinue, els.btnSettings]);
       }
       return;
     }
@@ -14761,6 +15280,220 @@ __exports.resolveSafeStorage = resolveSafeStorage;
 __exports.initApp = initApp;
 
 });
+__define("ui/art-manifest.js", function (__exports, __require, __dynImport) {
+// Generated manuscript art manifest for SEALBOUND.
+// Maps species IDs to lazily-loaded web copies under assets/art/.
+// Zero image bytes are embedded here; images load only when rendered.
+
+const ART_MANIFEST = Object.freeze({
+  "hare": "assets/art/hare.jpg",
+  "jackalope": "assets/art/jackalope.jpg",
+  "raven": "assets/art/raven.jpg",
+  "elder-raven": "assets/art/elder-raven.jpg",
+  "sprig": "assets/art/sprig.jpg",
+  "briar-sapling": "assets/art/briar-sapling.jpg",
+  "leshy": "assets/art/leshy.jpg",
+  "cindernewt": "assets/art/cindernewt.jpg",
+  "coalback": "assets/art/coalback.jpg",
+  "great-salamander": "assets/art/great-salamander.jpg",
+  "merecolt": "assets/art/merecolt.jpg",
+  "merehorse": "assets/art/merehorse.jpg",
+  "kelpie": "assets/art/kelpie.jpg",
+  "mandrake-sprout": "assets/art/mandrake-sprout.jpg",
+  "mandrake": "assets/art/mandrake.jpg",
+  "moth-grub": "assets/art/moth-grub.jpg",
+  "pale-cocoon": "assets/art/pale-cocoon.jpg",
+  "mothman": "assets/art/mothman.jpg",
+  "fox-cub": "assets/art/fox-cub.jpg",
+  "three-tail-fox": "assets/art/three-tail-fox.jpg",
+  "nine-tailed-kitsune": "assets/art/nine-tailed-kitsune.jpg",
+  "whelp": "assets/art/whelp.jpg",
+  "two-headed-hound": "assets/art/two-headed-hound.jpg",
+  "cerberus": "assets/art/cerberus.jpg",
+  "clay-figure": "assets/art/clay-figure.jpg",
+  "stone-golem": "assets/art/stone-golem.jpg",
+  "timber-cub": "assets/art/timber-cub.jpg",
+  "woods-ape": "assets/art/woods-ape.jpg",
+  "sasquatch": "assets/art/sasquatch.jpg",
+  "wyrmling": "assets/art/wyrmling.jpg",
+  "drake": "assets/art/drake.jpg",
+  "dragon": "assets/art/dragon.jpg",
+  "wispling": "assets/art/wispling.jpg",
+  "will-o-the-wisp": "assets/art/will-o-the-wisp.jpg",
+  "hellhound": "assets/art/hellhound.jpg",
+  "yeti": "assets/art/yeti.jpg",
+  "gargoyle": "assets/art/gargoyle.jpg",
+  "banshee": "assets/art/banshee.jpg",
+  "wendigo": "assets/art/wendigo.jpg",
+  "fledgling-vampire": "assets/art/fledgling-vampire.jpg",
+  "vampire": "assets/art/vampire.jpg",
+  "master-vampire": "assets/art/master-vampire.jpg",
+  "gravegnaw": "assets/art/gravegnaw.jpg",
+  "ghoul": "assets/art/ghoul.jpg",
+  "elder-ghoul": "assets/art/elder-ghoul.jpg",
+  "bonepicker": "assets/art/bonepicker.jpg",
+  "necromancer": "assets/art/necromancer.jpg",
+  "lich": "assets/art/lich.jpg",
+  "revenant": "assets/art/revenant.jpg",
+  "driblet": "assets/art/driblet.jpg",
+  "kraken": "assets/art/kraken.jpg",
+  "cockerel": "assets/art/cockerel.jpg",
+  "cockatrice": "assets/art/cockatrice.jpg",
+  "soot": "assets/art/soot.jpg",
+  "cait-sith": "assets/art/cait-sith.jpg",
+  "latchling": "assets/art/latchling.jpg",
+  "mimic": "assets/art/mimic.jpg",
+  "the-hoard": "assets/art/the-hoard.jpg",
+  "toad": "assets/art/toad.jpg",
+  "cat": "assets/art/cat.jpg",
+  "baal": "assets/art/baal.jpg",
+  "wolf-pup": "assets/art/wolf-pup.jpg",
+  "wolf": "assets/art/wolf.jpg",
+  "marchosias": "assets/art/marchosias.jpg",
+  "stork": "assets/art/stork.jpg",
+  "greater-stork": "assets/art/greater-stork.jpg",
+  "shax": "assets/art/shax.jpg",
+  "buer": "assets/art/buer.jpg",
+  "seraph": "assets/art/seraph.jpg",
+  "cherub": "assets/art/cherub.jpg",
+  "ophanim": "assets/art/ophanim.jpg",
+  "clank": "assets/art/clank.jpg",
+  "suit-of-armor": "assets/art/suit-of-armor.jpg",
+  "the-kingsguard": "assets/art/the-kingsguard.jpg",
+  "flutterbook": "assets/art/flutterbook.jpg",
+  "grimoire": "assets/art/grimoire.jpg",
+  "the-book-of-names": "assets/art/the-book-of-names.jpg",
+  "nail": "assets/art/nail.jpg",
+  "warbrand": "assets/art/warbrand.jpg",
+  "the-kings-answer": "assets/art/the-kings-answer.jpg",
+  "gob": "assets/art/gob.jpg",
+  "goblin": "assets/art/goblin.jpg",
+  "hobgoblin": "assets/art/hobgoblin.jpg",
+  "knocker": "assets/art/knocker.jpg",
+  "kobold": "assets/art/kobold.jpg",
+  "goldfish": "assets/art/goldfish.jpg",
+  "fatfish": "assets/art/fatfish.jpg",
+  "the-golden-fish": "assets/art/the-golden-fish.jpg",
+  "pip": "assets/art/pip.jpg",
+  "leatherwing": "assets/art/leatherwing.jpg",
+  "owlet": "assets/art/owlet.jpg",
+  "strix": "assets/art/strix.jpg",
+  "rat": "assets/art/rat.jpg",
+  "plague-rat": "assets/art/plague-rat.jpg",
+  "the-rat-king": "assets/art/the-rat-king.jpg",
+  "spinnet": "assets/art/spinnet.jpg",
+  "the-widow": "assets/art/the-widow.jpg",
+  "grass-snake": "assets/art/grass-snake.jpg",
+  "hoop-snake": "assets/art/hoop-snake.jpg",
+  "shoat": "assets/art/shoat.jpg",
+  "razorback": "assets/art/razorback.jpg",
+  "kid": "assets/art/kid.jpg",
+  "scapegoat": "assets/art/scapegoat.jpg",
+  "thunderbird": "assets/art/thunderbird.jpg",
+  "phoenix": "assets/art/phoenix.jpg",
+  "roc": "assets/art/roc.jpg",
+  "kirin": "assets/art/kirin.jpg",
+  "dishling": "assets/art/dishling.jpg",
+  "kappa": "assets/art/kappa.jpg",
+  "hornbud": "assets/art/hornbud.jpg",
+  "oni": "assets/art/oni.jpg",
+  "great-oni": "assets/art/great-oni.jpg",
+  "snow-child": "assets/art/snow-child.jpg",
+  "yuki-onna": "assets/art/yuki-onna.jpg",
+  "raiju": "assets/art/raiju.jpg",
+  "golden-orb": "assets/art/golden-orb.jpg",
+  "jorogumo": "assets/art/jorogumo.jpg",
+  "lake-cub": "assets/art/lake-cub.jpg",
+  "mishipeshu": "assets/art/mishipeshu.jpg",
+  "pukwudgie": "assets/art/pukwudgie.jpg",
+  "sleek-pup": "assets/art/sleek-pup.jpg",
+  "selkie": "assets/art/selkie.jpg",
+  "dullahan": "assets/art/dullahan.jpg",
+  "chimera": "assets/art/chimera.jpg",
+  "hodag": "assets/art/hodag.jpg",
+  "deep-calf": "assets/art/deep-calf.jpg",
+  "champ": "assets/art/champ.jpg",
+  "kodama": "assets/art/kodama.jpg",
+  "leaf-mask": "assets/art/leaf-mask.jpg",
+  "the-green-man": "assets/art/the-green-man.jpg",
+  "jack-frost": "assets/art/jack-frost.jpg",
+  "bull-calf": "assets/art/bull-calf.jpg",
+  "minotaur": "assets/art/minotaur.jpg",
+  "trollkin": "assets/art/trollkin.jpg",
+  "troll": "assets/art/troll.jpg",
+  "ogre": "assets/art/ogre.jpg",
+  "crownlet": "assets/art/crownlet.jpg",
+  "basilisk": "assets/art/basilisk.jpg",
+  "fen-serpent": "assets/art/fen-serpent.jpg",
+  "hydra": "assets/art/hydra.jpg",
+  "manticore": "assets/art/manticore.jpg",
+  "chupacabra": "assets/art/chupacabra.jpg",
+  "eaglet": "assets/art/eaglet.jpg",
+  "griffin": "assets/art/griffin.jpg",
+  "sphinx": "assets/art/sphinx.jpg",
+  "fresno-nightcrawler": "assets/art/fresno-nightcrawler.jpg",
+  "winglet": "assets/art/winglet.jpg",
+  "wyvern": "assets/art/wyvern.jpg",
+  "shuck-pup": "assets/art/shuck-pup.jpg",
+  "barghest": "assets/art/barghest.jpg",
+  "each-uisge": "assets/art/each-uisge.jpg",
+  "nuckelavee": "assets/art/nuckelavee.jpg",
+  "redcap": "assets/art/redcap.jpg",
+  "boggart": "assets/art/boggart.jpg",
+  "river-maid": "assets/art/river-maid.jpg",
+  "siren": "assets/art/siren.jpg",
+  "harpy-chick": "assets/art/harpy-chick.jpg",
+  "harpy": "assets/art/harpy.jpg",
+  "leviathan": "assets/art/leviathan.jpg",
+  "behemoth": "assets/art/behemoth.jpg",
+  "tanuki-cub": "assets/art/tanuki-cub.jpg",
+  "tanuki": "assets/art/tanuki.jpg",
+  "alley-cat": "assets/art/alley-cat.jpg",
+  "nekomata": "assets/art/nekomata.jpg",
+  "tengu-chick": "assets/art/tengu-chick.jpg",
+  "tengu": "assets/art/tengu.jpg",
+  "wolpertinger": "assets/art/wolpertinger.jpg",
+  "lindworm": "assets/art/lindworm.jpg",
+  "warden-ossian-grey": "assets/art/warden-ossian-grey.jpg",
+  "warden-maudlin-pyke": "assets/art/warden-maudlin-pyke.jpg",
+  "warden-cassian-vole": "assets/art/warden-cassian-vole.jpg",
+  "warden-ysolt-marrow": "assets/art/warden-ysolt-marrow.jpg",
+  "warden-tam-aldercroft": "assets/art/warden-tam-aldercroft.jpg",
+  "warden-severin-quill": "assets/art/warden-severin-quill.jpg",
+  "warden-odile-brandt": "assets/art/warden-odile-brandt.jpg",
+  "warden-ruprecht-hallow": "assets/art/warden-ruprecht-hallow.jpg",
+  "high-lord-corvane": "assets/art/high-lord-corvane.jpg",
+  "lady-marisol-quent": "assets/art/lady-marisol-quent.jpg",
+  "old-fenwick": "assets/art/old-fenwick.jpg",
+  "the-pale-twins": "assets/art/the-pale-twins.jpg",
+  "master-aveline-crowe": "assets/art/master-aveline-crowe.jpg",
+  "clay-seal": "assets/art/clay-seal.jpg",
+  "iron-seal": "assets/art/iron-seal.jpg",
+  "silver-seal": "assets/art/silver-seal.jpg",
+  "sovereign-seal": "assets/art/sovereign-seal.jpg",
+});
+
+function getArtPath(speciesId) {
+  if (!speciesId || typeof speciesId !== 'string') return null;
+  return Object.prototype.hasOwnProperty.call(ART_MANIFEST, speciesId)
+    ? ART_MANIFEST[speciesId]
+    : null;
+}
+
+function hasArt(speciesId) {
+  return getArtPath(speciesId) !== null;
+}
+
+function listArtIds() {
+  return Object.keys(ART_MANIFEST);
+}
+
+__exports.ART_MANIFEST = ART_MANIFEST;
+__exports.getArtPath = getArtPath;
+__exports.hasArt = hasArt;
+__exports.listArtIds = listArtIds;
+
+});
 __define("ui/game-controller.js", function (__exports, __require, __dynImport) {
 // Headless UI & Scene Controller for SEALBOUND (Chunk 4).
 // Drives Title, Overworld (Hollowbrook / Lodge / Miller's Road / Stonebridge),
@@ -14773,6 +15506,23 @@ const SEAL_TIERS = [
   { id: 'silver', label: 'Silver Seal' },
   { id: 'sovereign', label: 'Sovereign Seal' },
 ];
+
+// Verbatim story text already in the game, kept in one shared place so
+// Settings -> Story and the New Game opening flow reuse the exact same
+// lines without editing a single character of existing narration:
+// - OPENING_PREMISE_LINE: moved verbatim from index.html .title-tagline
+// - buildOpeningWelcomeLine: exact template from startNewGame()
+// - Hollowbrook description: read directly from world.getLocation('hollowbrook').description
+// - OPENING_OBJECTIVE_LINE: exact line from startNewGame()
+const OPENING_PREMISE_LINE =
+  "The Bound One stirs beneath the hills near Hollowbrook. Claim your first Seal at the Royal Bestiarist's Lodge, walk The Miller's Road to Stonebridge, and win Warden Ossian Grey's crest and binding page.";
+
+const OPENING_OBJECTIVE_LINE =
+  "Visit the Royal Bestiarist's Lodge to choose your first partner and receive the Bestiary before walking north toward Stonebridge.";
+
+function buildOpeningWelcomeLine(playerName = 'Alden') {
+  return `Welcome, ${playerName}. A century after the great Binding, the wilds are growing restless near your unwalled village of Hollowbrook.`;
+}
 
 // Spoken phrasing for the engine's tracked status conditions, used by
 // the party status report. Only conditions the engine already tracks
@@ -14802,6 +15552,8 @@ class GameController {
     this.battleSession = null;
     this.gauntlet = null; // { jobId } while a Bramble Farm rabbit-gauntlet battle is live
     this.demoEnding = null; // { heading, lines, crests, pages, boundCount } while the demo-ending panel is up
+    this.capturePayoff = null; // { id, speciesId, name, level, sealTier } transient visual payoff after a successful seal
+    this._captureSeq = 0;
     this.pendingSwapStorageIndex = null;
     this.selectedBestiaryId = null;
     this.selectedPartyIndex = null; // party slot whose status popup is open (null = no popup)
@@ -14872,6 +15624,7 @@ class GameController {
     this.battleSession = null;
     this.gauntlet = null;
     this.demoEnding = null;
+    this.capturePayoff = null;
     this.screen = 'title';
     this.subview = 'main';
     this.pendingSwapStorageIndex = null;
@@ -14895,6 +15648,7 @@ class GameController {
     this.battleSession = null;
     this.gauntlet = null;
     this.demoEnding = null;
+    this.capturePayoff = null;
     this.screen = 'title';
     this.subview = 'main';
     this.pendingSwapStorageIndex = null;
@@ -14904,13 +15658,26 @@ class GameController {
     this._notify();
   }
 
-  startNewGame(playerName = 'Alden') {
+  getOpeningStoryLines(playerName = 'Tamer') {
+    const cleanName = (playerName || 'Tamer').trim() || 'Tamer';
+    const loc = this.world.getLocation('hollowbrook');
+    const lines = [buildOpeningWelcomeLine(cleanName)];
+    if (loc && loc.description) {
+      lines.push(loc.description);
+    }
+    lines.push(OPENING_PREMISE_LINE);
+    lines.push(OPENING_OBJECTIVE_LINE);
+    return lines;
+  }
+
+  startNewGame(playerName = 'Alden', { skipOpeningNarration = false } = {}) {
     if (typeof window !== 'undefined' && window.__countPlay) window.__countPlay('sealbound');
     const cleanName = (playerName || 'Alden').trim() || 'Alden';
     this.state = this.engine.createInitialState(cleanName);
     this.battleSession = null;
     this.gauntlet = null;
     this.demoEnding = null;
+    this.capturePayoff = null;
     this.screen = 'play';
     this.subview = 'main';
     this.pendingSwapStorageIndex = null;
@@ -14918,16 +15685,12 @@ class GameController {
     this.selectedPartyIndex = null;
     this.namingPartyIndex = null;
 
-    const loc = this.world.getLocation(this.state.player.location);
-    this._emit(
-      'narration',
-      `Welcome, ${this.state.player.name}. A century after the great Binding, the wilds are growing restless near your unwalled village of Hollowbrook.`
-    );
-    this._emit('narration', loc.description);
-    this._emit(
-      'narration',
-      "Visit the Royal Bestiarist's Lodge to choose your first partner and receive the Bestiary before walking north toward Stonebridge."
-    );
+    if (!skipOpeningNarration) {
+      const loc = this.world.getLocation(this.state.player.location);
+      this._emit('narration', buildOpeningWelcomeLine(this.state.player.name));
+      this._emit('narration', loc.description);
+      this._emit('narration', OPENING_OBJECTIVE_LINE);
+    }
     this.saveGame({ quiet: true });
     this._notify();
     return this.state;
@@ -14945,6 +15708,7 @@ class GameController {
     this.battleSession = null;
     this.gauntlet = null;
     this.demoEnding = null;
+    this.capturePayoff = null;
     this.screen = 'play';
     this.subview = 'main';
     this.pendingSwapStorageIndex = null;
@@ -15022,6 +15786,13 @@ class GameController {
     if (!this.demoEnding) return;
     this.demoEnding = null;
     this._notify();
+  }
+
+  dismissCapturePayoff() {
+    if (!this.capturePayoff) return false;
+    this.capturePayoff = null;
+    this._notify();
+    return true;
   }
 
   selectBestiaryEntry(speciesId) {
@@ -15236,7 +16007,7 @@ class GameController {
     this._notify();
   }
 
-  _finishBattle(result) {
+  _finishBattle(result, meta = {}) {
     const wasGauntlet = Boolean(this.gauntlet);
     this.gauntlet = null;
     this.battleSession = null;
@@ -15246,11 +16017,24 @@ class GameController {
     }
 
     if (result === 'sealed') {
-      const sealedIds = Object.keys(this.state.bestiary?.sealed || {}).filter(
-        (id) => this.state.bestiary.sealed[id]
-      );
-      if (sealedIds.length > 0) {
-        this.selectedBestiaryId = sealedIds[sealedIds.length - 1];
+      const captured = meta.capturedEnemy || null;
+      if (captured && captured.speciesId) {
+        this.selectedBestiaryId = captured.speciesId;
+        const sp = this.engine.getSpecies(captured.speciesId);
+        this.capturePayoff = {
+          id: ++this._captureSeq,
+          speciesId: captured.speciesId,
+          name: sp?.name || captured.name || captured.speciesId,
+          level: captured.level || 1,
+          sealTier: meta.sealTier || 'clay',
+        };
+      } else {
+        const sealedIds = Object.keys(this.state.bestiary?.sealed || {}).filter(
+          (id) => this.state.bestiary.sealed[id]
+        );
+        if (sealedIds.length > 0) {
+          this.selectedBestiaryId = sealedIds[sealedIds.length - 1];
+        }
       }
     }
 
@@ -15289,11 +16073,15 @@ class GameController {
 
   _stepBattle(action) {
     if (!this.battleSession) return;
+    const preEnemy = this.battleSession.getView()?.enemy || null;
     const outcome = this.battleSession.step(action);
     this._emitAll(outcome.events);
 
     if (outcome.finished) {
-      this._finishBattle(outcome.result);
+      this._finishBattle(outcome.result, {
+        capturedEnemy: outcome.result === 'sealed' ? preEnemy : null,
+        sealTier: action && action.type === 'seal' ? action.tier || 'clay' : null,
+      });
     } else {
       const view = this.battleSession.getView();
       this.subview = view.needsSwap ? 'battle_swap' : 'battle_root';
@@ -17820,6 +18608,9 @@ class GameController {
       target = actions.find((a) => a.id === idOrIndex) || null;
     }
     if (!target || target.disabled) return false;
+    if (this.capturePayoff) {
+      this.capturePayoff = null;
+    }
     target.run();
     return true;
   }
@@ -17892,6 +18683,7 @@ class GameController {
         items: { draught: 0, salve: 0 },
         battle: null,
         demoEnding: null,
+        capturePayoff: null,
         partyStatus: null,
         bestiary: this.getBestiarySummary(),
         actions,
@@ -17947,6 +18739,7 @@ class GameController {
       items: { draught: 0, salve: 0, ...this.state.items },
       battle: battleView,
       demoEnding: this.demoEnding ? { ...this.demoEnding } : null,
+      capturePayoff: this.capturePayoff ? { ...this.capturePayoff } : null,
       partyStatus:
         this.selectedPartyIndex !== null ? this.getPartyStatus(this.selectedPartyIndex) : null,
       bestiary: this.getBestiarySummary(),
@@ -17955,6 +18748,9 @@ class GameController {
   }
 }
 
+__exports.OPENING_PREMISE_LINE = OPENING_PREMISE_LINE;
+__exports.OPENING_OBJECTIVE_LINE = OPENING_OBJECTIVE_LINE;
+__exports.buildOpeningWelcomeLine = buildOpeningWelcomeLine;
 __exports.GameController = GameController;
 
 });
